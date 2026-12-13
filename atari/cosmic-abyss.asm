@@ -3,37 +3,10 @@
 ;
 ;       mads atari/cosmic-abyss.asm -o:atari/cosmic-abyss.xex
 ;
-; What it shows, in the order the code does it:
-;
-;   1. There is no ANTIC picture at all. Screen DMA is switched off and the whole
-;      320x200 image is a VBXE overlay framebuffer at VRAM $000000, one byte per
-;      pixel, 256 colours out of VBXE palette #1. That is exactly how the UFO port
-;      runs -- no character mode, no display list, no playfield.
-;
-;   2. Text is not a hardware character mode either. A font "sheet" lives in VRAM
-;      and each glyph is blitted into the framebuffer by the VBXE blitter, one
-;      blit per character. To keep this file free of data blobs, the sheet is
-;      built at runtime from a custom condensed 5x7 terminal face (see font_expand):
-;      every glyph pixel becomes 255, every gap 0. Blitting with AND = colour then
-;      stamps the glyph in any palette index you like -- one font, any colour.
-;      (The real game bakes its font from the original UFO's SMALLSET.DAT the same
-;      way, plus a second copy with the original two-tone colours baked in.)
-;
-;   3. The window is a filled rectangle for the border and a second, inset one for
-;      the face. The game blits a crop of the original .SCR artwork in there
-;      instead, but the geometry is this.
-;
-;   4. The up/down icons are the real thing: a 1:1 transcription of OpenXcom's
-;      ArrowButton::draw() (src/Interface/ArrowButton.cpp:94-303). An X-COM arrow
-;      button is NOT a bare triangle -- it is a bevelled box (top/left _color+2,
-;      bottom/right _color+5, face _color+4, three corner pixels poked by hand)
-;      with a 9px triangle and a 3x3 stem inside it, all in _color+1. Holding it
-;      down runs ImageButton::mousePress -> invert(_color+3), which maps a pixel
-;      p to 2*(_color+3)-p; for _color+N that is simply _color+(6-N). So the same
-;      five colours, read backwards, give you the pressed look for free.
-;
-; Needs a VBXE. Without one it just flashes the border and stops.
-;=============================================================================
+; The INIT section unpacks the console into a private VBXE page before
+; the XEX loader places the main program over the staging area.
+; 00000 display, 10000-37fff scenes, 38000 font, 40000 panel,
+; 50000 back buffer, 60000-6ffff remaining scenes, 7f000 XDL/BCB.
 
 ; ---- Atari OS / hardware ----
 SDMCTL   = $022F                ; OS shadow of DMACTL; the VBI copies it every frame
@@ -80,9 +53,8 @@ BCB_OFF   = $100
 FONT_BANK = $38                 ; font sheet at $038000: 64 glyphs x 8x8, padded to 64 B
 FONT_HI   = $80                 ; so glyph addr = $038000 + (gi<<6)
 FONT_B2   = $03
-ICON_BANK = $39                 ; eight coloured 8x8 system icons at $039000
-ICON_HI   = $90
-ICON_B2   = $03
+ICON_HI   = $fa                 ; eight shaded sprites at $04fa00
+ICON_B2   = $04
 
 ; ---- palette indices. Deliberately laid out like an X-COM 16-colour ramp: the
 ;      LOWER the index the lighter the colour, so the widget's _color+1..+5 come
@@ -104,8 +76,7 @@ C_OFFLINE = 14
 C_SELECT  = 15
 C_COOLDOWN = 16
 C_LOADPROG = 17
-C_ICON_BASE = 18
-C_NOISE   = 26                  ; faint phosphor grain; icon colours stay 18..25
+
 
 ; ---- game layout ----
 WIN_X   = 4
@@ -117,10 +88,10 @@ TITLE_Y = 8
 ROW_X   = 12
 ROW_Y   = 32
 ROW_H   = 16
-BAR_X   = 32
-BAR_W   = 80
+BAR_X   = 105
+BAR_W   = 50
 VAL_X   = 0                    ; numeric value removed; ten boxes carry status
-ACT_X   = 116
+ACT_X   = 165
 HINT_X  = 12
 HINT_Y  = 176
 
@@ -143,6 +114,8 @@ opp     = $CF                   ; 2 - aw_run's op-list pointer
 calc_out = $D4                  ; 3 - 24-bit VRAM address
 txt_ptr = $D7                   ; 2 - draw_text's string
 
+        icl 'atari/scene-loader.inc'
+        icl 'atari/panel-loader.inc'
         org $2000
 
 ;=============================================================================
@@ -151,7 +124,7 @@ txt_ptr = $D7                   ; 2 - draw_text's string
 .proc main
         lda PORTB
         ora #2                  ; expose RAM under BASIC before VBXE relocation;
-        sta PORTB               ; two patched drawing instructions live there
+        sta PORTB               ; event data lives there
         jsr detect_vbxe
         bcs ?ok
         lda #$34                ; no VBXE -> red border, park
@@ -170,7 +143,7 @@ vbreg_main_vctl
         jsr blit_init
         jsr load_pal
         jsr font_expand
-        jsr icons_expand
+        jsr panel_palette
         jsr enable_display
         jsr draw_title_screen
         jsr wait_title_input
@@ -235,19 +208,7 @@ cost_prc dta 1,0,0,2,0,0,1
 bit_tab  dta 1,2,4,8,16,32,64
 
 ; Seven entries per difficulty: Normal, Easy, Very Easy.
-difficulty_health
-        dta 2,7,9,2,2,1,3, 3,8,10,2,2,1,3, 5,9,10,3,3,2,4
-difficulty_gain
-        dta 2,1,3,2,2,3,2, 3,2,4,2,2,3,2, 4,3,5,3,3,4,3
-difficulty_cost_pwr
-        dta 0,1,1,2,1,3,1, 0,1,1,1,1,2,1, 0,0,1,1,0,1,0
-difficulty_cost_lif
-        dta 0,0,0,0,0,1,0, 0,0,0,0,0,1,0, 0,0,0,0,0,0,0
-difficulty_cost_prc
-        dta 1,0,0,2,0,0,1, 1,0,0,1,0,0,0, 0,0,0,1,0,0,0
-difficulty_initial_load dta 4,6,8
-difficulty_load_interval dta 20,24,30
-load_start_stagger dta 0,0,0,0,3,6,9
+        icl 'atari/balance.inc'
 
 names_lo dta <s_power,<s_life,<s_process,<s_engineer,<s_guidance,<s_engines,<s_sensors
 names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_sensors
@@ -267,7 +228,13 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
         lda game_mode
         bne ?restart
         jsr tick_game
+        lda game_mode
+        ora story_type
+        bne loop
         jsr read_keyboard
+        lda game_mode
+        ora modal_type
+        bne loop
         jsr read_input
         jmp loop
 ?restart
@@ -324,6 +291,11 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
         lda #0
         sta selected
         sta frame50
+        sta met_minutes
+        sta met_seconds
+        sta sweep
+        sta jump_sec
+        sta jump_ready
         sta game_mode
         sta amount_mask
         sta auto_mask
@@ -402,6 +374,10 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
         lda #$FF
         sta CH
         lda ?key
+        cmp #$21
+        bne ?not_jump
+        jmp start_jump
+?not_jump
         cmp #$0A                ; P - Power
         beq ?power
         cmp #$00                ; L - Life Support
@@ -439,10 +415,11 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
 ?action sta ?action_idx
         tax
         jsr action_active
-        bcc ?done
-        lda ?action_idx
+        bcs ?allowed
+        jmp action_denied
+?allowed lda ?action_idx
         sta selected
-        jmp perform_action
+        jmp manual_action
 ?amount jmp buy_amount
 ?auto   jmp buy_auto
 ?speed  jmp buy_speed
@@ -515,9 +492,6 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
 ?done   rts
 .endp
 
-amount_upgraded dta 5,3,7, 6,4,8, 7,5,9
-amount_power_prc_cost dta 2,1,0
-amount_processing_pwr_cost dta 2,1,1
 .proc select_modification      ; X=resource system 0..2
         stx ?system
         lda bit_tab,x
@@ -530,6 +504,12 @@ amount_processing_pwr_cost dta 2,1,1
         beq ?amount_available
         jmp ?done
 ?amount_available
+        cpx #0
+        bne ?allowed
+        lda special_done+3
+        beq ?allowed
+        jmp ?done
+?allowed
         lda amount_mask
         ora ?bit
         sta amount_mask
@@ -576,6 +556,15 @@ amount_processing_pwr_cost dta 2,1,1
         sta cooldown_full,x
         lda cooldown,x
         beq ?close
+        ; Remaining frames = (seconds-1)*50 + fraction.
+        ; An even seconds count contributes another 25 frames after halving.
+        and #1
+        bne ?odd
+        lda cooldown_frac,x
+        clc
+        adc #50
+        sta cooldown_frac,x
+?odd    lda cooldown,x
         clc
         adc #1
         lsr
@@ -616,21 +605,20 @@ amount_processing_pwr_cost dta 2,1,1
 ?left   lda old_stick
         and #4
         bne ?right
-        jsr buy_amount
-        jmp ?draw
+        jmp buy_amount
 ?right  lda old_stick
         and #8
         bne ?fire
-        jsr buy_speed
+        jmp buy_speed
 ?draw   jsr draw_rows
-        jsr draw_footer
+        jsr draw_event_panel
 ?fire   lda STRIG0
         cmp old_fire
         beq ?done
         sta old_fire
         cmp #0
         bne ?done
-        jsr perform_action
+        jsr manual_action
 ?done   rts
 .endp
 
@@ -793,9 +781,11 @@ amount_processing_pwr_cost dta 2,1,1
 .endp
 
 .proc action_denied
-        lda #50
-        sta message_timer
-        jmp draw_denied
+        lda #$FF
+        sta confirm_idx
+        lda #<s_denied
+        ldx #>s_denied
+        jmp show_warning
 .endp
 
 .proc action_active            ; X=system, C=1 only when shortcut can act now
@@ -904,7 +894,13 @@ mod_check_mask dta 0
         sta mod_check_type
         cmp #1
         bne ?auto
+        lda special_done+3
+        beq ?amount
         lda amount_mask
+        and #6
+        cmp #6
+        beq ?no
+?amount lda amount_mask
         ldx #3
         bne ?check
 ?auto   cmp #2
@@ -955,26 +951,38 @@ mod_check_mask dta 0
 .endp
 
 .proc tick_game
+        jsr tick_warning
         jsr tick_cooldowns
         jsr tick_specials
         lda story_type
         bne ?r                 ; the popup owns the screen as soon as it opens
         jsr run_auto_actions
+        lda game_mode
+        bne ?r
         jsr tick_event_result
         jsr tick_loads
         lda game_mode
         bne ?r
+        jsr tick_jump
+        lda game_mode
+        bne ?r
         jsr draw_progress
+        jsr tick_scope
         inc frame50
         lda frame50
         cmp #50
         bcc ?r
         lda #0
         sta frame50
+        jsr tick_meter
         jsr tick_relaxation
         lda story_type
         bne ?r
-        jsr tick_events
+        lda jump_ready
+        beq ?events
+        lda event_type
+        beq ?r
+?events jsr tick_events
 ?r      rts
 .endp
 
@@ -1057,7 +1065,8 @@ mod_check_mask dta 0
         beq ?complete
         lda #50
         sta special_frac,x
-        bne ?next
+        jsr draw_operation_time
+        jmp ?next
 ?complete
         stx ?system
         lda #0
@@ -1075,8 +1084,15 @@ mod_check_mask dta 0
         lda #0
         sta cost_prc
 ?advance jsr update_specials
+        jsr check_end
         ldx ?system
         jsr draw_story_modal
+        ; The modal renderer uses X internally.  Do not fall through to the
+        ; timer-loop DEX with that clobbered value: it would walk beyond the
+        ; seven special timer entries, corrupt state, and eventually redraw
+        ; this popup through invalid story-table pointers.  A story popup owns
+        ; the game loop until dismissed, so no other timer should advance now.
+        rts
 ?next   dex
         cpx #2
         bne ?loop
@@ -1137,11 +1153,13 @@ auto_selected dta 0
         ldx auto_idx
         stx selected
         jsr perform_action
+        lda game_mode
+        bne ?restore
 ?next   ldx auto_idx
         inx
         cpx #3
         bne ?loop
-        lda auto_selected
+?restore lda auto_selected
         sta selected
         rts
 .endp
@@ -1171,10 +1189,12 @@ auto_selected dta 0
         bcc ?r
         dex
         bpl ?win
-        lda #1
-        sta game_mode
-        jsr clear_end_overlays
-        jsr draw_end
+        lda special_done+3       ; Install requires Jumpdrive, Plot and Scan
+        beq ?r
+        lda jump_ready
+        bne ?r
+        inc jump_ready
+        jmp draw_jump
 ?r      rts
 ?lose   lda #2
         sta game_mode
@@ -1256,22 +1276,12 @@ vbxe_relocations
         dta a(load_pal.vbreg_palette_cr+2),a(load_pal.vbreg_palette_cg+2)
         dta a(load_pal.vbreg_palette_cb+2)
         dta a(font_expand.vbreg_font_bank_on+2),a(font_expand.vbreg_font_bank_off+2)
-        dta a(icons_expand.vbreg_icons_bank_on+2),a(icons_expand.vbreg_icons_bank_off+2)
+        dta a(panel_palette.sel+2),a(panel_palette.red+2)
+        dta a(panel_palette.green+2),a(panel_palette.blue+2)
         dta a(blit_init.vbreg_blit_addr0+2),a(blit_init.vbreg_blit_addr1+2)
         dta a(blit_init.vbreg_blit_addr2+2),a(wait_blit.vbreg_wait_blitter+2)
         dta a(do_blit.vbreg_do_blit_bank+2),a(do_blit.vbreg_do_blit_start+2)
-        dta a(title_put_pixel.vbreg_title_pixel_bank+2)
-        dta a(advance_failure_row.vbreg_failure_row_bank+2)
-        dta a(draw_failure_bitmap.vbreg_failure_bank_on+2)
-        dta a(draw_failure_bitmap.vbreg_failure_bank_off+2)
-        dta a(draw_success_bitmap.vbreg_success_bank_on+2)
-        dta a(draw_success_bitmap.vbreg_success_bank_off+2)
-        dta a(draw_title_screen.vbreg_title_bank_on+2)
-        dta a(draw_title_screen.vbreg_title_bank_off+2)
-        dta a(draw_briefing_screen.vbreg_briefing_bank_on+2)
-        dta a(draw_briefing_screen.vbreg_briefing_bank_off+2)
-        dta a(draw_relax_bitmap.vbreg_relax_bank_on+2)
-        dta a(draw_relax_bitmap.vbreg_relax_bank_off+2)
+        dta a(draw_scene.srcbank+2),a(draw_scene.dstbank+2),a(draw_scene.off+2)
 vbxe_relocations_end
 
 ; The XDL (VBXE's own display list): 8 overscan lines, then 200 active lines of a
@@ -1346,33 +1356,24 @@ vbreg_palette_cb
 ?done   rts
 .endp
 pal_tab
-        dta 0,   1,  7,  4      ; near-black CRT surround
-        dta 1, 179,255,199      ; _color+1  bright phosphor arrow
-        dta 2,  83,255,139      ; _color+2  bevel light
-        dta 3,  45,200,103      ; _color+3  invert pivot
-        dta 4,  14, 82, 45      ; _color+4  button face
-        dta 5,   4, 36, 19      ; _color+5  bevel dark
-        dta 6,  31,184, 97      ; neon-green window border
-        dta 7,   3, 19, 11      ; dark-green window face
-        dta 8, 130,245,167      ; phosphor text
-        dta 9, 183,255,202      ; bright title
-        dta 10,141,255,174      ; active value
-        dta 11, 55,141, 89      ; dim hint
-        dta 12, 80,255,134      ; online
-        dta 13,183,217, 74      ; degraded
-        dta 14,255,110, 85      ; offline/destroyed
-        dta 15, 13, 59, 35      ; selected row
-        dta 16, 20, 82, 47      ; animated action cooldown
-        dta 17, 13, 62, 37      ; animated load cycle
-        dta 18,248,208, 96      ; power bolt
-        dta 19,232, 92,104      ; life-support heart
-        dta 20,232,160, 96      ; processing core
-        dta 21,184,192,204      ; engineering wrench
-        dta 22,112,200,192      ; guidance robot
-        dta 23,232,144, 56      ; engines rocket
-        dta 24,144,158,216      ; sensors dish
-        dta 25,220,224, 62      ; radioactive trefoil
-        dta 26, 10, 46, 25      ; low-contrast CRT colour noise
+        dta 0,2,9,4
+        dta 1,216,255,210
+        dta 2,150,245,161
+        dta 3,73,171,93
+        dta 4,26,82,44
+        dta 5,10,33,18
+        dta 6,80,188,109
+        dta 7,8,28,16
+        dta 8,135,230,143
+        dta 9,172,255,171
+        dta 10,192,255,188
+        dta 11,87,181,107
+        dta 12,130,239,145
+        dta 13,95,191,112
+        dta 14,219,255,209
+        dta 15,19,69,38
+        dta 16,118,221,129
+        dta 17,77,170,96
         dta 32,  0,  4,  1      ; title artwork: 16-step green ramp
         dta 33,  1, 12,  2
         dta 34,  2, 22,  4
@@ -1394,7 +1395,7 @@ pal_tab
         dta $FF
 
 ;=============================================================================
-; font_expand - condensed 5x7 terminal charset -> an 8-bit mask font sheet.
+; font_expand - five-pixel instrument charset -> an 8-bit mask font sheet.
 ;   ASCII 32..95 maps to glyphs 0..63 by subtracting 32. The narrow source face
 ;   matches the web UI more closely than the wide Atari OS ROM character set.
 ;   Each is expanded to 8x8 bytes of 255/0 and padded to a 64-byte cell, so the
@@ -1462,140 +1463,81 @@ vbreg_font_bank_off
 ?sy     dta 0
 .endp
 
-; Five-pixel-wide uppercase terminal face centred in each 8x8 cell. Each glyph
-; has a blank baseline row and is stored in ASCII order from space through '_'.
 terminal_font
-        dta $00,$00,$00,$00,$00,$00,$00,$00 ; 32 space
-        dta $10,$10,$10,$10,$10,$00,$10,$00 ; !
-        dta $28,$28,$28,$00,$00,$00,$00,$00 ; "
-        dta $28,$28,$7C,$28,$7C,$28,$28,$00 ; #
-        dta $10,$3C,$50,$38,$14,$78,$10,$00 ; $
-        dta $64,$68,$10,$20,$4C,$1C,$00,$00 ; %
-        dta $30,$48,$30,$54,$48,$34,$00,$00 ; &
-        dta $10,$10,$20,$00,$00,$00,$00,$00 ; '
-        dta $08,$10,$20,$20,$20,$10,$08,$00 ; (
-        dta $20,$10,$08,$08,$08,$10,$20,$00 ; )
-        dta $00,$54,$38,$7C,$38,$54,$00,$00 ; *
-        dta $00,$10,$10,$7C,$10,$10,$00,$00 ; +
-        dta $00,$00,$00,$00,$00,$10,$10,$20 ; comma
-        dta $00,$00,$00,$7C,$00,$00,$00,$00 ; -
-        dta $00,$00,$00,$00,$00,$00,$10,$00 ; period
-        dta $04,$08,$10,$20,$40,$00,$00,$00 ; /
-        dta $38,$44,$4C,$54,$64,$44,$38,$00 ; 0
-        dta $10,$30,$10,$10,$10,$10,$38,$00 ; 1
-        dta $38,$44,$04,$08,$10,$20,$7C,$00 ; 2
-        dta $78,$04,$04,$38,$04,$04,$78,$00 ; 3
-        dta $08,$18,$28,$48,$7C,$08,$08,$00 ; 4
-        dta $7C,$40,$40,$78,$04,$04,$78,$00 ; 5
-        dta $38,$40,$40,$78,$44,$44,$38,$00 ; 6
-        dta $7C,$04,$08,$10,$20,$20,$20,$00 ; 7
-        dta $38,$44,$44,$38,$44,$44,$38,$00 ; 8
-        dta $38,$44,$44,$3C,$04,$04,$38,$00 ; 9
-        dta $00,$10,$00,$00,$10,$00,$00,$00 ; :
-        dta $00,$10,$00,$00,$10,$10,$20,$00 ; ;
-        dta $08,$10,$20,$40,$20,$10,$08,$00 ; <
-        dta $00,$00,$7C,$00,$7C,$00,$00,$00 ; =
-        dta $20,$10,$08,$04,$08,$10,$20,$00 ; >
-        dta $38,$44,$04,$08,$10,$00,$10,$00 ; ?
-        dta $38,$44,$5C,$54,$5C,$40,$38,$00 ; @
-        dta $38,$44,$44,$7C,$44,$44,$44,$00 ; A
-        dta $78,$44,$44,$78,$44,$44,$78,$00 ; B
-        dta $38,$44,$40,$40,$40,$44,$38,$00 ; C
-        dta $70,$48,$44,$44,$44,$48,$70,$00 ; D
-        dta $7C,$40,$40,$78,$40,$40,$7C,$00 ; E
-        dta $7C,$40,$40,$78,$40,$40,$40,$00 ; F
-        dta $38,$44,$40,$5C,$44,$44,$38,$00 ; G
-        dta $44,$44,$44,$7C,$44,$44,$44,$00 ; H
-        dta $38,$10,$10,$10,$10,$10,$38,$00 ; I
-        dta $1C,$08,$08,$08,$08,$48,$30,$00 ; J
-        dta $44,$48,$50,$60,$50,$48,$44,$00 ; K
-        dta $40,$40,$40,$40,$40,$40,$7C,$00 ; L
-        dta $44,$6C,$54,$54,$44,$44,$44,$00 ; M
-        dta $44,$64,$54,$4C,$44,$44,$44,$00 ; N
-        dta $38,$44,$44,$44,$44,$44,$38,$00 ; O
-        dta $78,$44,$44,$78,$40,$40,$40,$00 ; P
-        dta $38,$44,$44,$44,$54,$48,$34,$00 ; Q
-        dta $78,$44,$44,$78,$50,$48,$44,$00 ; R
-        dta $38,$44,$40,$38,$04,$44,$38,$00 ; S
-        dta $7C,$10,$10,$10,$10,$10,$10,$00 ; T
-        dta $44,$44,$44,$44,$44,$44,$38,$00 ; U
-        dta $44,$44,$44,$44,$44,$28,$10,$00 ; V
-        dta $44,$44,$44,$54,$54,$6C,$44,$00 ; W
-        dta $44,$44,$28,$10,$28,$44,$44,$00 ; X
-        dta $44,$44,$28,$10,$10,$10,$10,$00 ; Y
-        dta $7C,$04,$08,$10,$20,$40,$7C,$00 ; Z
-        dta $38,$20,$20,$20,$20,$20,$38,$00 ; [
-        dta $40,$20,$10,$08,$04,$00,$00,$00 ; backslash
-        dta $38,$08,$08,$08,$08,$08,$38,$00 ; ]
-        dta $10,$28,$44,$00,$00,$00,$00,$00 ; ^
-        dta $00,$00,$00,$00,$00,$00,$7C,$00 ; _
+        ins 'atari/console.fnt'
 
-; Eight custom 8x8 icons. The first seven are shared pixel-for-pixel with
-; src/game.js; the Atari radioactive icon uses the inverted trefoil only.
-; They are expanded once into coloured VBXE sprites; zero remains transparent.
-icon_bits
-        dta $18,$18,$30,$7C,$18,$30,$20,$00 ; power: bolt
-        dta $66,$FF,$FF,$7E,$3C,$18,$00,$00 ; life support: heart
-        dta $5A,$5A,$5A,$99,$99,$99,$99,$00 ; processing: Atari Fuji
-        dta $C3,$66,$3C,$18,$38,$60,$C0,$00 ; engineering: wrench
-        dta $18,$7E,$DB,$FF,$BD,$7E,$42,$00 ; guidance: robot
-        dta $18,$3C,$7E,$5A,$5A,$3C,$66,$00 ; engines: rocket
-        dta $06,$0C,$58,$30,$30,$7E,$18,$00 ; sensors: dish
-        dta $66,$E7,$C3,$00,$18,$00,$3C,$18 ; radioactive: circle-free yellow trefoil
-icon_cols dta 18,19,20,21,22,23,24,25
-icon_idx  dta 0
-icon_rows dta 0
-icon_cols_left dta 0
-
-.proc icons_expand
-        lda #BANK_EN+ICON_BANK
-vbreg_icons_bank_on
-        sta VBXE_BANK_SEL
-        lda #<icon_bits
+; Palette #1 is already selected. The VBXE advances the index on blue.
+.proc panel_palette
+        lda #<panel_rgb
         sta srcp
-        lda #>icon_bits
+        lda #>panel_rgb
         sta srcp+1
-        lda #<MEMW
-        sta dstp
-        lda #>MEMW
-        sta dstp+1
-        lda #0
-        sta icon_idx
-?icon   lda #0
-        sta icon_rows
-?row    ldy #0
+        ldx #187
+        lda #64
+sel     sta VBXE_CSEL
+stream
+?next   ldy #0
         lda (srcp),y
-        sta bits
-        inc srcp
-        bne ?src_ok
+red     sta VBXE_CR
+        iny
+        lda (srcp),y
+green   sta VBXE_CG
+        iny
+        lda (srcp),y
+blue    sta VBXE_CB
+        clc
+        lda srcp
+        adc #3
+        sta srcp
+        bcc ?same
         inc srcp+1
-?src_ok lda #8
-        sta icon_cols_left
-?pixel  asl bits
-        lda #0
-        bcc ?store
-        ldx icon_idx
-        lda icon_cols,x
-?store  ldy #0
-        sta (dstp),y
-        inc dstp
-        bne ?dst_ok
-        inc dstp+1
-?dst_ok dec icon_cols_left
-        bne ?pixel
-        inc icon_rows
-        lda icon_rows
-        cmp #8
-        bne ?row
-        inc icon_idx
-        lda icon_idx
-        cmp #8
-        bne ?icon
-        lda #0
-vbreg_icons_bank_off
-        sta VBXE_BANK_SEL
+?same   dex
+        bne ?next
         rts
 .endp
+; Start at the tail of the angular palette, then wrap to its head.
+; VBXE advances the destination index on every blue write.
+.proc rotate_radar
+        inc phase
+        lda phase
+        and #31
+        sta phase
+        beq ?reset
+        lda #32
+        sec
+        sbc phase
+        sta ?count
+        asl
+        clc
+        adc ?count
+        clc
+        adc #<angles
+        sta srcp
+        lda #>angles
+        adc #0
+        sta srcp+1
+        lda #160
+        ldx phase
+        jsr panel_palette.sel
+        lda #<angles
+        sta srcp
+        lda #>angles
+        sta srcp+1
+        ldx ?count
+        jmp panel_palette.stream
+?reset  lda #<angles
+        sta srcp
+        lda #>angles
+        sta srcp+1
+        lda #160
+        ldx #32
+        jmp panel_palette.sel
+phase   dta 0
+?count  dta 0
+angles = panel_rgb+96*3
+.endp
+panel_rgb
+        ins 'atari/console.pal'
 
 ;=============================================================================
 ; VBXE blitter. One blitter control block at VRAM $07F100; do_blit refills it and
@@ -1718,7 +1660,7 @@ t64     dta 0,64,128,192
         sta bl_dst
         lda calc_out+1
         sta bl_dst+1
-        lda calc_out+2
+        lda panel_target
         sta bl_dst+2
         lda #<SCR_W
         sta bl_dsy
@@ -1872,82 +1814,13 @@ rr_col  dta 0
         rts
 .endp
 
-; One-pixel corner cut for small parameter points. Unlike fill_round_rect's
-; larger radius, a 7x6 cell keeps a five-pixel top/bottom edge and a broad body,
-; so it reads as a rounded rectangle instead of a circle.
-.proc fill_round_cell
-        lda calc_x
-        sta rr_x
-        lda calc_x+1
-        sta rr_x+1
-        lda calc_y
-        sta rr_y
-        lda fr_w
-        sta rr_w
-        lda fr_w+1
-        sta rr_w+1
-        lda fr_h
-        sta rr_h
-        lda fr_col
-        sta rr_col
-
-        lda rr_x
-        clc
-        adc #1
-        sta calc_x
-        lda rr_x+1
-        adc #0
-        sta calc_x+1
-        lda rr_w
-        sec
-        sbc #2
-        sta fr_w
-        lda rr_w+1
-        sbc #0
-        sta fr_w+1
-        jsr fill_rect
-
-        lda rr_x
-        sta calc_x
-        lda rr_x+1
-        sta calc_x+1
-        lda rr_y
-        clc
-        adc #1
-        sta calc_y
-        lda rr_w
-        sta fr_w
-        lda rr_w+1
-        sta fr_w+1
-        lda rr_h
-        sec
-        sbc #2
-        sta fr_h
-        jsr fill_rect
-
-        lda rr_x
-        sta calc_x
-        lda rr_x+1
-        sta calc_x+1
-        lda rr_y
-        sta calc_y
-        lda rr_w
-        sta fr_w
-        lda rr_w+1
-        sta fr_w+1
-        lda rr_h
-        sta fr_h
-        lda rr_col
-        sta fr_col
-        rts
-.endp
-
 ;=============================================================================
 ; text
 ;=============================================================================
 text_x   dta a(0)
 text_y   dta 0
 text_col dta 0
+text_pitch dta 8
 
 ; draw_char: A = glyph index (ASCII-32). Source = $038000 + (gi<<6), i.e.
 ;   low byte (gi&3)<<6, high byte $80 + (gi>>2). Advances text_x by 8.
@@ -1997,9 +1870,9 @@ text_col dta 0
         lda #1
         sta bl_mode             ; transparent: an output byte of 0 leaves the pixel
         jsr do_blit
-        lda text_x              ; fixed 8px cell advance for the condensed face
+        lda text_x              ; 6px event text and 8px command cells
         clc
-        adc #8
+        adc text_pitch
         sta text_x
         bcc ?nc
         inc text_x+1
@@ -2151,365 +2024,12 @@ dn_ops                          ; :153-175  ARROW_BIG_DOWN
 .endp
 
 ;=============================================================================
-; packed artwork
-; The title and game-over illustrations use packed 4-bit grayscale. Each source
-; pixel expands to a 2x2 VBXE block and indexes the dedicated green ramp 32..47.
-;=============================================================================
-title_bank     dta 0
-title_rows     dta 0
-title_cols     dta 0
-title_packed   dta 0
-title_row_src  dta a(0)
-title_next_src dta a(0)
-
-.proc title_put_pixel
-        ldy #0
-        sta (dstp),y
-        inc dstp
-        bne ?done
-        inc dstp+1
-        lda dstp+1
-        cmp #$A0
-        bne ?done
-        lda #$90
-        sta dstp+1
-        inc title_bank
-        lda title_bank
-        ora #BANK_EN
-vbreg_title_pixel_bank
-        sta VBXE_BANK_SEL
-?done   rts
-.endp
-
-.proc expand_title_row
-        lda #80                 ; 160 pixels, two packed per byte
-        sta title_cols
-?byte  ldy #0
-        lda (srcp),y
-        sta title_packed
-        inc srcp
-        bne ?source_ok
-        inc srcp+1
-?source_ok
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        and #$0F
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        and #$0F
-        ora #32
-        jsr title_put_pixel
-        dec title_cols
-        bne ?byte
-        rts
-.endp
-
-brief_palette dta 34,39,44,47
-
-.proc expand_briefing_row
-        lda #40                 ; 160 two-bit pixels, four packed per byte
-        sta title_cols
-?byte  ldy #0
-        lda (srcp),y
-        sta title_packed
-        inc srcp
-        bne ?source_ok
-        inc srcp+1
-?source_ok
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        lsr
-        lsr
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-
-        lda title_packed
-        lsr
-        lsr
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-
-        lda title_packed
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-        dec title_cols
-        bne ?byte
-        rts
-.endp
-
-.proc expand_failure_row
-        lda #66                 ; 132 pixels, two packed per byte
-        sta title_cols
-?byte  ldy #0
-        lda (srcp),y
-        sta title_packed
-        inc srcp
-        bne ?source_ok
-        inc srcp+1
-?source_ok
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        and #$0F
-        ora #32
-        jsr title_put_pixel
-        lda title_packed
-        and #$0F
-        ora #32
-        jsr title_put_pixel
-        dec title_cols
-        bne ?byte
-        rts
-.endp
-
-.proc advance_failure_row
-        lda dstp
-        clc
-        adc #56                 ; 320-byte framebuffer row - 264 image pixels
-        sta dstp
-        bcc ?done
-        inc dstp+1
-        lda dstp+1
-        cmp #$A0
-        bne ?done
-        lda #$90
-        sta dstp+1
-        inc title_bank
-        lda title_bank
-        ora #BANK_EN
-vbreg_failure_row_bank
-        sta VBXE_BANK_SEL
-?done   rts
-.endp
-
-.proc draw_failure_bitmap
-        jsr wait_blit
-        lda #0
-        sta title_bank
-        lda #BANK_EN
-vbreg_failure_bank_on
-        sta VBXE_BANK_SEL
-        lda #<$915C             ; framebuffer (28, 1)
-        sta dstp
-        lda #>$915C
-        sta dstp+1
-        lda #99
-        sta title_rows
-?row   lda srcp
-        sta title_row_src
-        lda srcp+1
-        sta title_row_src+1
-        jsr expand_failure_row
-        jsr advance_failure_row
-        lda srcp
-        sta title_next_src
-        lda srcp+1
-        sta title_next_src+1
-        lda title_row_src
-        sta srcp
-        lda title_row_src+1
-        sta srcp+1
-        jsr expand_failure_row
-        jsr advance_failure_row
-        lda title_next_src
-        sta srcp
-        lda title_next_src+1
-        sta srcp+1
-        dec title_rows
-        bne ?row
-        lda #0
-vbreg_failure_bank_off
-        sta VBXE_BANK_SEL
-        rts
-.endp
-
-.proc draw_success_bitmap
-        jsr wait_blit
-        lda #0
-        sta title_bank
-        lda #BANK_EN
-vbreg_success_bank_on
-        sta VBXE_BANK_SEL
-        lda #<$915C             ; framebuffer (28, 1)
-        sta dstp
-        lda #>$915C
-        sta dstp+1
-        lda #99
-        sta title_rows
-?row   lda srcp
-        sta title_row_src
-        lda srcp+1
-        sta title_row_src+1
-        jsr expand_success_row
-        jsr advance_failure_row
-        lda srcp
-        sta title_next_src
-        lda srcp+1
-        sta title_next_src+1
-        lda title_row_src
-        sta srcp
-        lda title_row_src+1
-        sta srcp+1
-        jsr expand_success_row
-        jsr advance_failure_row
-        lda title_next_src
-        sta srcp
-        lda title_next_src+1
-        sta srcp+1
-        dec title_rows
-        bne ?row
-        lda #0
-vbreg_success_bank_off
-        sta VBXE_BANK_SEL
-        rts
-.endp
-
-.proc expand_success_row
-        lda #33                 ; 132 two-bit pixels, four packed per byte
-        sta title_cols
-?byte  ldy #0
-        lda (srcp),y
-        sta title_packed
-        inc srcp
-        bne ?source_ok
-        inc srcp+1
-?source_ok
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        lsr
-        lsr
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda title_packed
-        lsr
-        lsr
-        lsr
-        lsr
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda title_packed
-        lsr
-        lsr
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda title_packed
-        and #3
-        tax
-        lda brief_palette,x
-        jsr title_put_pixel
-        lda brief_palette,x
-        jsr title_put_pixel
-        dec title_cols
-        bne ?byte
-        rts
-.endp
+; Native-resolution illustrations, stored in VBXE VRAM by the INIT segments.
+        icl 'atari/scene.inc'
 
 .proc draw_title_screen
-        lda #0
-        sta title_bank
-        lda #BANK_EN
-vbreg_title_bank_on
-        sta VBXE_BANK_SEL
-        lda #<title_bitmap
-        sta srcp
-        lda #>title_bitmap
-        sta srcp+1
-        lda #<MEMW
-        sta dstp
-        lda #>MEMW
-        sta dstp+1
-        lda #100
-        sta title_rows
-?row   lda srcp
-        sta title_row_src
-        lda srcp+1
-        sta title_row_src+1
-        jsr expand_briefing_row
-        lda srcp
-        sta title_next_src
-        lda srcp+1
-        sta title_next_src+1
-        lda title_row_src
-        sta srcp
-        lda title_row_src+1
-        sta srcp+1
-        jsr expand_briefing_row
-        lda title_next_src
-        sta srcp
-        lda title_next_src+1
-        sta srcp+1
-        dec title_rows
-        bne ?row
-        lda #0
-vbreg_title_bank_off
-        sta VBXE_BANK_SEL
-
+        ldx #0
+        jsr draw_scene
         lda #68
         sta calc_x
         lda #0
@@ -2710,54 +2230,8 @@ brief_skipped dta 0
 .proc draw_briefing_screen
         lda #0
         sta brief_skipped
-        jsr wait_blit
-        lda #0
-        sta title_bank
-        lda #BANK_EN
-vbreg_briefing_bank_on
-        sta VBXE_BANK_SEL
-        lda #<briefing_bitmap
-        sta srcp
-        lda #>briefing_bitmap
-        sta srcp+1
-        lda #<MEMW
-        sta dstp
-        lda #>MEMW
-        sta dstp+1
-        lda #100
-        sta title_rows
-?row   lda srcp
-        sta title_row_src
-        lda srcp+1
-        sta title_row_src+1
-        jsr expand_briefing_row
-        lda srcp
-        sta title_next_src
-        lda srcp+1
-        sta title_next_src+1
-        lda title_row_src
-        sta srcp
-        lda title_row_src+1
-        sta srcp+1
-        jsr expand_briefing_row
-        lda title_next_src
-        sta srcp
-        lda title_next_src+1
-        sta srcp+1
-        dec title_rows
-        lda title_rows
-        cmp #50                 ; final 50 source rows live in a separate safe segment
-        bne ?more               ; from the $9000-$9FFF VBXE CPU window
-        lda #<briefing_bitmap_tail
-        sta srcp
-        lda #>briefing_bitmap_tail
-        sta srcp+1
-?more   lda title_rows
-        bne ?row
-        lda #0
-vbreg_briefing_bank_off
-        sta VBXE_BANK_SEL
-
+        ldx #1
+        jsr draw_scene
         lda #88
         sta text_x
         lda #0
@@ -2918,100 +2392,13 @@ vbreg_briefing_bank_off
 ;=============================================================================
 ; the screen
 ;=============================================================================
-.proc draw_screen
-        lda #0                  ; clear the framebuffer
-        sta calc_x
-        sta calc_x+1
-        sta calc_y
-        sta fr_col
-        lda #<SCR_W
-        sta fr_w
-        lda #>SCR_W
-        sta fr_w+1
-        lda #SCR_H
-        sta fr_h
-        jsr fill_rect
-        lda #WIN_X              ; window: a 2px border...
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #WIN_Y
-        sta calc_y
-        lda #WIN_W&255
-        sta fr_w
-        lda #WIN_W/256
-        sta fr_w+1
-        lda #WIN_H
-        sta fr_h
-        lda #C_BORDER
-        sta fr_col
-        jsr fill_round_rect
-        lda #WIN_X+2            ; ...around an inset face. (The game blits a crop of
-        sta calc_x              ;   the original BACK*.SCR artwork in here instead.)
-        lda #0
-        sta calc_x+1
-        lda #WIN_Y+2
-        sta calc_y
-        lda #(WIN_W-4)&255
-        sta fr_w
-        lda #(WIN_W-4)/256
-        sta fr_w+1
-        lda #WIN_H-4
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_round_rect
-        jsr draw_headers
-        jsr draw_rows
-        jsr draw_footer
-        jmp draw_crt_noise
-.endp
-
-.proc draw_headers
-        lda #4
-        sta text_x
-        lda #0
-        sta text_x+1
-        lda #8
-        sta text_y
-        lda #<s_sys
-        ldx #>s_sys
-        ldy #C_HINT
-        jsr text_at
-        lda #32
-        sta text_x
-        lda #<s_status
-        ldx #>s_status
-        ldy #C_HINT
-        jsr text_at
-        lda #116
-        sta text_x
-        lda #<s_action
-        ldx #>s_action
-        ldy #C_HINT
-        jsr text_at
-        lda #216
-        sta text_x
-        lda #<s_load_head
-        ldx #>s_load_head
-        ldy #C_HINT
-        jsr text_at
-        lda #<288
-        sta text_x
-        lda #>288
-        sta text_x+1
-        lda #<s_mod_head
-        ldx #>s_mod_head
-        ldy #C_HINT
-        jmp text_at
-.endp
+        icl 'atari/panel.inc'
 
 ; Resource rows stay compact. Leave a clear separator after the standalone
 ; Radioactive row, then shift all four main-system rows down together.
 row_y_tab dta 18,32,46,80,94,108,122
 
-; Fractional width tables avoid division in the frame loop. A normal cooldown
-; advances through eight pixels per second; the speed upgrade uses sixteen.
+; Fraction tables keep the frame loop division-free. Scale to 75/45 px at draw time.
 frac5 dta 0,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5,5
 frac3 dta 0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
 frac10 dta 0,1,1,1,1,1,2,2,2,2,2,3,3,3,3,3,4,4,4,4,4,5,5,5,5,5,6,6,7,7,7,7,7,8,8,8,8,8,9,9,9,9,9,10,10,10,10,10,10,10,10
@@ -3080,29 +2467,13 @@ load_width_very_easy
 ?base   dta 0
 .endp
 
-; Redraw only the narrow progress strips each frame. This mirrors the original
-; browser game, where timer/cooldown controls the overlay width continuously.
+; Dynamic tracks are cached at pixel resolution. A composed page invalidates
+; the cache, regular ticks touch only tracks whose length or colour changed.
+command_px dta 0,0,0,0,0,0,0
+drain_px dta 0,0,0,0,0,0,0
 .proc draw_progress
         ldx #0
 ?row    stx ?idx
-        lda #112
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda row_y_tab,x
-        clc
-        adc #11
-        sta calc_y
-        lda #100
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #2
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-        ldx ?idx
         lda special_sec,x
         beq ?normal_progress
         jsr get_special_width
@@ -3110,6 +2481,17 @@ load_width_very_easy
 ?normal_progress
         jsr get_progress_width
 ?progress
+        jsr ?scale
+        ldx ?idx
+        cmp command_px,x
+        beq ?next
+        sta command_px,x
+        lda #164
+        sta calc_x
+        lda #75
+        jsr ?track
+        ldx ?idx
+        lda command_px,x
         beq ?next
         sta fr_w
         lda #C_COOLDOWN
@@ -3121,24 +2503,6 @@ load_width_very_easy
         bne ?has_load
         jmp ?advance
 ?has_load
-        lda #212
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda row_y_tab,x
-        clc
-        adc #11
-        sta calc_y
-        lda #60
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #2
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-        ldx ?idx
         lda load_sec,x
         bne ?active_load
         jmp ?advance
@@ -3180,10 +2544,30 @@ load_width_very_easy
 ?easy_load_width
         lda load_width_easy,y
 ?load_width_ready
+        jsr ?scale
+        ldx ?idx
+        ldy load_sec,x
+        cpy #4
+        bcs ?compare
+        ora #$80               ; cache the alarm state alongside the length
+?compare cmp drain_px,x
+        beq ?advance
+        sta drain_px,x
+        lda #246
+        sta calc_x
+        lda #45
+        jsr ?track
+        ldx ?idx
+        lda drain_px,x
+        and #$7f
         beq ?advance
         sta fr_w
+        lda drain_px,x
+        bmi ?alarm
         lda #C_LOADPROG
-        sta fr_col
+        bne ?paint
+?alarm  lda #C_OFFLINE
+?paint  sta fr_col
         jsr fill_rect
 ?advance ldx ?idx
         inx
@@ -3192,6 +2576,29 @@ load_width_very_easy
         jmp ?row
 ?done   rts
 ?idx    dta 0
+?track  sta fr_w
+        lda #0
+        sta calc_x+1
+        sta fr_w+1
+        lda row_y_tab,x
+        clc
+        adc #11
+        sta calc_y
+        lda #2
+        sta fr_h
+        lda #C_WIN
+        sta fr_col
+        jmp fill_rect
+?scale  sta ?raw
+        lsr
+        lsr
+        sta ?quarter
+        lda ?raw
+        sec
+        sbc ?quarter
+        rts
+?raw dta 0
+?quarter dta 0
 ?seconds dta 0
 ?loadw  dta 0
 .endp
@@ -3247,139 +2654,6 @@ icon_draw_y dta 0
         jmp do_blit
 .endp
 
-status_idx dta 0
-status_cell dta 0
-status_x dta 0
-status_col dta 0
-.proc draw_status_boxes       ; X=system, status_col already selected
-        stx status_idx
-        lda #0
-        sta status_cell
-        lda #BAR_X
-        sta status_x
-?cell  lda status_x
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        ldx status_idx
-        lda row_y_tab,x
-        clc
-        adc #4
-        sta calc_y
-        lda #7
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #6
-        sta fr_h
-        ldy status_idx
-        lda status_cell
-        cmp health,y
-        bcs ?empty
-        lda status_col
-        sta fr_col
-        jsr fill_round_cell
-        jmp ?next
-?empty  lda #C_TEXT
-        sta fr_col
-        jsr fill_round_cell
-        inc calc_x
-        inc calc_y
-        lda #5
-        sta fr_w
-        lda #4
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-?next   inc status_cell
-        lda status_x
-        clc
-        adc #8
-        sta status_x
-        lda status_cell
-        cmp #10
-        bne ?cell
-        rts
-.endp
-
-.proc draw_system_status      ; X=system; repaint only its ten status pills
-        stx ?system
-        lda health,x
-        cmp #4
-        bcc ?offline
-        cmp #8
-        bcc ?degraded
-        lda #C_ONLINE
-        bne ?draw
-?degraded
-        lda #C_DEGRADE
-        bne ?draw
-?offline
-        lda #C_OFFLINE
-?draw   sta status_col
-        ldx ?system
-        jsr draw_status_boxes
-        ldx ?system
-        rts
-?system dta 0
-.endp
-
-.proc draw_radioactive_row
-        lda #20
-        sta icon_draw_x
-        lda #0
-        sta icon_draw_x+1
-        lda #63
-        sta icon_draw_y
-        ldx #7
-        jsr draw_icon
-        lda #0
-        sta status_cell
-        lda #BAR_X
-        sta status_x
-?cell  lda status_x
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #64
-        sta calc_y
-        lda #7
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #6
-        sta fr_h
-        lda status_cell
-        cmp radioactive
-        bcs ?empty
-        lda #C_OFFLINE
-        sta fr_col
-        jsr fill_round_cell
-        jmp ?next
-?empty lda #C_TEXT
-        sta fr_col
-        jsr fill_round_cell
-        inc calc_x
-        inc calc_y
-        lda #5
-        sta fr_w
-        lda #4
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-?next  inc status_cell
-        lda status_x
-        clc
-        adc #8
-        sta status_x
-        lda status_cell
-        cmp #10
-        bne ?cell
-        rts
-.endp
-
 price_x dta a(0)
 price_y dta 0
 price_idx dta 0
@@ -3404,7 +2678,18 @@ term_sign dta 0
         lda term_sign
         jsr draw_char
         lda term_amount
+        cmp #10
+        bne ?one
+        lda #17
+        jsr draw_char
+        lda price_x
         clc
+        adc #8
+        sta price_x
+        bcc ?ten
+        inc price_x+1
+?ten    lda #0
+?one    clc
         adc #16                 ; one decimal digit
         jsr draw_char
         lda price_x
@@ -3430,7 +2715,7 @@ term_sign dta 0
 
 .proc draw_action_price        ; X=action/system index
         stx price_idx
-        lda #140
+        lda #165                ; three 24-pixel price terms
         sta price_x
         lda #0
         sta price_x+1
@@ -3465,7 +2750,7 @@ term_sign dta 0
 
 .proc draw_system_load         ; X=system index, recurring deductions only
         stx price_idx
-        lda #216
+        lda #245
         sta price_x
         lda #0
         sta price_x+1
@@ -3500,9 +2785,9 @@ lm_idx dta 0
         bcc ?mod_draw
         jmp ?done
 ?mod_draw
-        lda #<288
+        lda #<301
         sta text_x
-        lda #>288
+        lda #>301
         sta text_x+1
         lda row_y_tab,x
         clc
@@ -3545,7 +2830,7 @@ resource_key_glyph dta 48,44,47             ; P,L,O
         bne ?done
 ?active jsr action_active
         bcc ?done               ; maxed/locked actions keep their already-blank cell
-        lda #8
+        lda #10
         sta text_x
         lda #0
         sta text_x+1
@@ -3565,7 +2850,7 @@ resource_key_glyph dta 48,44,47             ; P,L,O
 
 .proc draw_special_name        ; X=main system
         stx ?system
-        lda #116
+        lda #165
         sta text_x
         lda #0
         sta text_x+1
@@ -3591,34 +2876,28 @@ resource_key_glyph dta 48,44,47             ; P,L,O
 ?sensors lda #<s_scan
         ldx #>s_scan
 ?print  ldy #C_VALUE
-        jmp text_at
+        jsr text_at
+        ldx ?system
+        jmp draw_operation_time
 ?system dta 0
 .endp
-.proc draw_rows
-        ; Include the shortcut glyph cell (x=8..15) in the redraw.  The row
-        ; face starts at x=12, so clearing from ROW_X used to leave the left
-        ; half of a shortcut behind after an action entered cooldown/locked.
-        lda #8
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #16
-        sta calc_y
-        lda #300&255
-        sta fr_w
-        lda #300/256
-        sta fr_w+1
-        lda #120               ; include the lowered Sensors row and progress bar
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
+.proc paint_rows
+        ldx #6
+        lda #$ff
+?reset  sta command_px,x
+        sta drain_px,x
+        dex
+        bpl ?reset
         ldx #0
 ?row    stx ?idx
         ldx ?idx
         jsr action_active
-        bcc ?icon
-        lda #8
+        bcs ?active
+        lda #109
+        bne ?key
+?active lda #C_VALUE
+?key    sta text_col
+        lda #10
         sta text_x
         lda #0
         sta text_x+1
@@ -3626,12 +2905,10 @@ resource_key_glyph dta 48,44,47             ; P,L,O
         clc
         adc #3
         sta text_y
-        lda #C_VALUE
-        sta text_col
         lda action_key_glyph,x
         jsr draw_char
 ?icon
-        lda #20
+        lda #24
         sta icon_draw_x
         lda #0
         sta icon_draw_x+1
@@ -3654,12 +2931,49 @@ resource_key_glyph dta 48,44,47             ; P,L,O
         jmp ?load
 ?normal_action
         lda unlocked,x
-        beq ?load
-        cpx #3
+        bne ?unlocked
+        ; The final glyph in the console font is a closed padlock.
+        lda #165
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda row_y_tab,x
+        clc
+        adc #3
+        sta text_y
+        lda #104
+        sta text_col
+        lda #63
+        jsr draw_char
+        ldy ?idx
+        lda lock_lo,y
+        ldx lock_hi,y
+        ldy #114
+        jmp ?state
+?unlocked cpx #3
         bcc ?price
         lda health,x
         cmp #8
-        bcs ?load
+        bcc ?price
+        lda #<s_online
+        ldx #>s_online
+        ldy #C_ONLINE
+?state  sty ?ink
+        pha
+        lda #177
+        sta text_x
+        lda #0
+        sta text_x+1
+        ldy ?idx
+        lda row_y_tab,y
+        clc
+        adc #3
+        sta text_y
+        pla
+        ldy ?ink
+        jsr text_at
+        jmp ?load
+?ink    dta 0
 ?price
         jsr draw_action_price
 ?load
@@ -3671,7 +2985,19 @@ resource_key_glyph dta 48,44,47             ; P,L,O
         beq ?done
         jmp ?row
 ?done
-        jmp draw_radioactive_row
+        lda #24
+        sta icon_draw_x
+        lda #0
+        sta icon_draw_x+1
+        lda #66
+        sta icon_draw_y
+        ldx #7
+        jsr draw_icon
+        jsr draw_selection
+        jsr draw_mod_lamps
+        jsr draw_radioactive_row
+        jsr draw_meter
+        jmp draw_mission
 ?idx    dta 0
 .endp
 
@@ -3695,355 +3021,6 @@ resource_key_glyph dta 48,44,47             ; P,L,O
 ?u      dta 0
 .endp
 
-legend_x dta 0
-legend_y dta 0
-legend_icon dta 0
-.proc draw_legend_item         ; A/X=label, Y=system icon
-        sta txt_ptr
-        stx txt_ptr+1
-        sty legend_icon
-        lda legend_x
-        sta icon_draw_x
-        lda #0
-        sta icon_draw_x+1
-        lda legend_y
-        sta icon_draw_y
-        ldx legend_icon
-        jsr draw_icon
-        lda legend_x
-        clc
-        adc #12
-        sta text_x
-        lda #0
-        sta text_x+1
-        lda legend_y
-        sta text_y
-        lda #C_TEXT
-        sta text_col
-        jmp draw_text
-.endp
-
-; Compact 3x5 uppercase font and 4x4 icons used only by the one-line legend.
-; Each font byte contains one three-pixel row in bits 2..0.
-tiny_font
-        dta 2,5,7,5,5, 6,5,6,5,6, 3,4,4,4,3, 6,5,5,5,6
-        dta 7,4,6,4,7, 7,4,6,4,4, 3,4,5,5,3, 5,5,7,5,5
-        dta 7,2,2,2,7, 1,1,1,5,2, 5,5,6,5,5, 4,4,4,4,7
-        dta 5,7,7,5,5, 5,7,7,7,5, 2,5,5,5,2, 6,5,6,4,4
-        dta 2,5,5,3,1, 6,5,6,5,5, 3,4,2,1,6, 7,2,2,2,2
-        dta 5,5,5,5,7, 5,5,5,5,2, 5,5,7,7,5, 5,5,2,5,5
-        dta 5,5,2,2,2, 7,1,2,4,7
-tiny_icon_bits
-        dta 2,6,3,2              ; power
-        dta 10,15,14,4           ; life support
-        dta 15,9,11,15           ; processing
-        dta 9,6,6,9              ; engineering
-        dta 6,15,11,15           ; guidance
-        dta 6,15,10,5            ; engines
-        dta 1,10,6,4             ; sensors
-        dta 6,15,9,6             ; radioactive
-tiny_masks dta 4,2,1
-tiny_icon_masks dta 8,4,2,1
-tiny_x dta a(0)
-tiny_y dta 0
-tiny_glyph dta 0
-tiny_row dta 0
-tiny_col dta 0
-tiny_bits dta 0
-tiny_string_y dta 0
-tiny_colour dta C_TEXT
-
-.proc draw_tiny_pixel
-        lda tiny_x
-        clc
-        adc tiny_col
-        sta calc_x
-        lda tiny_x+1
-        adc #0
-        sta calc_x+1
-        lda tiny_y
-        clc
-        adc tiny_row
-        sta calc_y
-        lda #1
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #1
-        sta fr_h
-        lda tiny_colour
-        sta fr_col
-        jmp fill_rect
-.endp
-
-.proc advance_tiny_x
-        lda tiny_x
-        clc
-        adc #4
-        sta tiny_x
-        bcc ?done
-        inc tiny_x+1
-?done   rts
-.endp
-
-.proc draw_tiny_char           ; A=letter index 0..25
-        sta tiny_glyph
-        asl
-        asl
-        clc
-        adc tiny_glyph          ; glyph * 5
-        tax
-        lda #0
-        sta tiny_row
-?row   lda tiny_font,x
-        sta tiny_bits
-        stx ?font_x
-        lda #0
-        sta tiny_col
-?col   ldy tiny_col
-        lda tiny_masks,y
-        and tiny_bits
-        beq ?next
-        jsr draw_tiny_pixel
-?next  inc tiny_col
-        lda tiny_col
-        cmp #3
-        bne ?col
-        ldx ?font_x
-        inx
-        inc tiny_row
-        lda tiny_row
-        cmp #5
-        bne ?row
-        jmp advance_tiny_x
-?font_x dta 0
-.endp
-
-.proc draw_tiny_text           ; A/X=zero-terminated uppercase label
-        sta txt_ptr
-        stx txt_ptr+1
-        lda #C_TEXT
-        sta tiny_colour
-        ldy #0
-?char  lda (txt_ptr),y
-        beq ?done
-        sty tiny_string_y
-        cmp #32
-        beq ?space
-        sec
-        sbc #65
-        bcc ?space
-        cmp #26
-        bcs ?space
-        jsr draw_tiny_char
-        jmp ?next
-?space jsr advance_tiny_x
-?next  ldy tiny_string_y
-        iny
-        bne ?char
-?done  rts
-.endp
-
-.proc draw_tiny_icon           ; X=system index, tiny_x/tiny_y=position
-        lda icon_cols,x
-        sta tiny_colour
-        txa
-        asl
-        asl
-        tax
-        lda #0
-        sta tiny_row
-?row   lda tiny_icon_bits,x
-        sta tiny_bits
-        stx ?icon_x
-        lda #0
-        sta tiny_col
-?col   ldy tiny_col
-        lda tiny_icon_masks,y
-        and tiny_bits
-        beq ?next
-        jsr draw_tiny_pixel
-?next  inc tiny_col
-        lda tiny_col
-        cmp #4
-        bne ?col
-        ldx ?icon_x
-        inx
-        inc tiny_row
-        lda tiny_row
-        cmp #4
-        bne ?row
-        rts
-?icon_x dta 0
-.endp
-
-.proc draw_tiny_legend_item    ; A/X=label, Y=system, tiny_x=icon position
-        sta ?label
-        stx ?label+1
-        sty ?system
-        lda tiny_x
-        sta icon_draw_x
-        lda tiny_x+1
-        sta icon_draw_x+1
-        lda tiny_y
-        sec
-        sbc #2
-        sta icon_draw_y
-        tya
-        tax
-        jsr draw_icon
-        lda #0
-        sta icon_draw_x+1       ; normal game icons use the first 256 pixels
-        lda tiny_x
-        clc
-        adc #8
-        sta tiny_x
-        bcc ?label_ready
-        inc tiny_x+1
-?label_ready
-        lda ?label
-        ldx ?label+1
-        jmp draw_tiny_text
-?label dta a(0)
-?system dta 0
-.endp
-
-.proc draw_footer
-        lda #HINT_X
-        sta calc_x
-        sta text_x
-        lda #0
-        sta calc_x+1
-        sta text_x+1
-        lda #170               ; event panel owns 145..168; clear only legends
-        sta calc_y
-        lda #296&255
-        sta fr_w
-        lda #296/256
-        sta fr_w+1
-        lda #25                ; legend area through scanline 194
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-        lda #12
-        sta tiny_x
-        lda #0
-        sta tiny_x+1
-        lda #175               ; compact two-line footer legend
-        sta tiny_y
-        lda #<s_power
-        ldx #>s_power
-        ldy #0
-        jsr draw_tiny_legend_item
-        lda #84
-        sta tiny_x
-        lda #<s_life
-        ldx #>s_life
-        ldy #1
-        jsr draw_tiny_legend_item
-        lda #164
-        sta tiny_x
-        lda #<s_process
-        ldx #>s_process
-        ldy #2
-        jsr draw_tiny_legend_item
-        lda #244
-        sta tiny_x
-        lda #<s_radioactive
-        ldx #>s_radioactive
-        ldy #7
-        jsr draw_tiny_legend_item
-        lda #12
-        sta tiny_x
-        lda #0
-        sta tiny_x+1             ; clear carry from the long RADIOACTIVE label
-        lda #189               ; separated from resources and above the bottom frame
-        sta tiny_y
-        lda #<s_engineer
-        ldx #>s_engineer
-        ldy #3
-        jsr draw_tiny_legend_item
-        lda #84
-        sta tiny_x
-        lda #<s_guidance
-        ldx #>s_guidance
-        ldy #4
-        jsr draw_tiny_legend_item
-        lda #164
-        sta tiny_x
-        lda #<s_engines
-        ldx #>s_engines
-        ldy #5
-        jsr draw_tiny_legend_item
-        lda #244
-        sta tiny_x
-        lda #0
-        sta tiny_x+1
-        lda #<s_sensors
-        ldx #>s_sensors
-        ldy #6
-        jsr draw_tiny_legend_item
-        jmp draw_event_panel
-.endp
-
-; A fixed, sparse phosphor pattern keeps the interface legible while breaking up
-; the perfectly flat framebuffer. Points sit mainly in the gaps between rows.
-noise_idx dta 0
-.proc draw_crt_noise
-        lda #2
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #1
-        sta fr_h
-        lda #C_NOISE
-        sta fr_col
-        lda #0
-        sta noise_idx
-?point ldx noise_idx
-        lda crt_noise_points+2,x
-        cmp #$FF
-        beq ?done
-        sta calc_y
-        lda crt_noise_points,x
-        sta calc_x
-        lda crt_noise_points+1,x
-        sta calc_x+1
-        jsr fill_rect
-        lda noise_idx
-        clc
-        adc #3
-        sta noise_idx
-        bne ?point
-?done   rts
-.endp
-
-crt_noise_points
-        dta a(16),17,  a(74),17,  a(158),17, a(242),17, a(304),17
-        dta a(58),31,  a(137),31, a(263),31
-        dta a(18),47,  a(186),47, a(302),47
-        dta a(92),63,  a(230),63
-        dta a(44),79,  a(169),79, a(276),79
-        dta a(121),95, a(248),95
-        dta a(67),111, a(193),111, a(304),127
-        dta a(35),137, a(152),142, a(282),133
-        dta a(20),173, a(103),181, a(251),177, a(300),184
-        dta 0,0,$FF
-
-.proc draw_denied
-        lda #HINT_X
-        sta text_x
-        lda #0
-        sta text_x+1
-        lda #151
-        sta text_y
-        lda #<s_denied
-        ldx #>s_denied
-        ldy #C_OFFLINE
-        jmp text_at
-.endp
-
 .proc draw_end
         lda game_mode
         cmp #2
@@ -4054,26 +3031,8 @@ crt_noise_points
         beq ?success_image
         jmp ?text_box
 ?success_image
-        lda #24
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        sta calc_y
-        lda #272&255
-        sta fr_w
-        lda #272/256
-        sta fr_w+1
-        lda #200
-        sta fr_h
-        lda #C_BORDER
-        sta fr_col
-        jsr fill_round_rect
-
-        lda #<success_bitmap
-        sta srcp
-        lda #>success_bitmap
-        sta srcp+1
-        jsr draw_success_bitmap
+        ldx #3
+        jsr draw_scene
 
         lda #32
         sta calc_x
@@ -4111,6 +3070,8 @@ crt_noise_points
         jsr text_at
         lda #40
         sta text_x
+        lda #0
+        sta text_x+1
         lda #177
         sta text_y
         lda #<s_success_line2
@@ -4123,29 +3084,11 @@ crt_noise_points
         bcc ?valid_image
         jmp ?text_box
 ?valid_image
-
-        lda #24
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #0
-        sta calc_y
-        lda #272&255
-        sta fr_w
-        lda #272/256
-        sta fr_w+1
-        lda #200
-        sta fr_h
-        lda #C_BORDER
-        sta fr_col
-        jsr fill_round_rect
-
-        ldx failure_system
-        lda failure_image_lo,x
-        sta srcp
-        lda failure_image_hi,x
-        sta srcp+1
-        jsr draw_failure_bitmap
+        lda failure_system
+        clc
+        adc #4
+        tax
+        jsr draw_scene
 
         lda #32
         sta calc_x
@@ -4223,6 +3166,8 @@ crt_noise_points
         jsr text_at
         lda #40
         sta text_x
+        lda #0
+        sta text_x+1
         lda #177
         sta text_y
         rts
@@ -4545,9 +3490,8 @@ modal_mask dta 0
         lda modal_type
         cmp #1
         bne ?auto_title
-        lda #<s_amount_title
-        ldx #>s_amount_title
         lda amount_mask
+        ora special_done+3
         sta modal_mask
         lda #<s_amount_title
         ldx #>s_amount_title
@@ -4613,7 +3557,7 @@ modal_mask dta 0
         lda #C_SELECT
         ldy ?installed
         beq ?face
-        lda #C_BORDER
+        lda #C_BEV_DK
 ?face   sta fr_col
         jsr fill_round_rect
         lda ?installed
@@ -4668,7 +3612,7 @@ modal_mask dta 0
 ?active_detail
         lda #C_TEXT
 ?detail sta modal_detail_col
-        jsr draw_modification_detail
+        jsr draw_choice_detail
 ?next   inc modal_idx
         lda modal_y
         clc
@@ -4719,11 +3663,7 @@ modal_detail_col dta 0
         jmp text_at
 .endp
 
-amount_old_gain dta 2,1,3, 3,2,4, 4,3,5
 amount_cost_icon dta 2,0,0
-amount_old_cost dta 1,1,1, 1,1,1, 0,0,1
-amount_new_gain dta 5,3,7, 6,4,8, 7,5,9
-amount_new_cost dta 2,1,2, 1,1,1, 0,0,1
 .proc draw_amount_modification_detail
         lda #70
         sta price_x
@@ -4743,6 +3683,7 @@ amount_new_cost dta 2,1,2, 1,1,1, 0,0,1
         sta ?detail_idx
         tax
         lda amount_old_gain,x
+        ldx modal_idx           ; difficulty selects the amount, not the resource icon
         ldy #11                 ; '+'
         jsr draw_price_term
         ldx ?detail_idx
@@ -4772,6 +3713,7 @@ amount_new_cost dta 2,1,2, 1,1,1, 0,0,1
         sta price_x+1
         ldx ?detail_idx
         lda amount_new_gain,x
+        ldx modal_idx           ; keep Power/Life/Processing, as on Normal
         ldy #11
         jsr draw_price_term
         ldx ?detail_idx
@@ -4801,7 +3743,13 @@ s_load_head dta c'LOAD',0
 s_mod_head dta c'M',0
 s_ready    dta c'READY',0
 s_wait     dta c'WAIT',0
-s_locked   dta c'LOCK',0
+s_locked   dta c'LOCKED',0
+s_need_p   dta c'P X2',0
+s_need_l   dta c'L X2',0
+s_need_a   dta c'OPEN A',0
+lock_lo dta <s_locked,<s_need_p,<s_need_l,<s_need_l,<s_need_a,<s_need_a,<s_need_a
+lock_hi dta >s_locked,>s_need_p,>s_need_l,>s_need_l,>s_need_a,>s_need_a,>s_need_a
+s_online   dta c'ONLINE',0
 s_none     dta c'--',0
 s_amount   dta c'A',0
 s_amount_on dta c'A',0
@@ -4875,7 +3823,7 @@ s_sensor_line2 dta c'NOTHING ANSWERS THE VOID.',0
 s_radioactive_fail dta c'RADIATION LEVEL CRITICAL',0
 s_radioactive_line1 dta c'NO LIFE SIGNS DETECTED.',0
 s_radioactive_line2 dta c'THE ORPHEUS DRIFTS ON.',0
-s_denied   dta c'ACTION LOCKED, COOLING, OR TOO COSTLY',0
+s_denied   dta c'LOCKED OR COOLING',0
 s_won      dta c'ALL MAIN SYSTEMS ONLINE!',0
 s_lost     dta c'A SHIP SYSTEM WAS DESTROYED.',0
 s_title_start dta c'PRESS SPACE TO START',0
@@ -4889,35 +3837,6 @@ s_brief_line3 dta c'KEEP POWER, AIR, AND PROCESSING',0
 s_brief_line4 dta c'ALIVE WHILE YOU REPAIR THE SHIP.',0
 s_brief_line5 dta c'RESTORE MAIN SYSTEMS AND ESCAPE.',0
 s_brief_start dta c'PRESS SPACE TO BEGIN',0
-
-failure_image_lo dta <failure_power_bitmap,<failure_power_bitmap,<failure_power_bitmap
-failure_image_hi dta >failure_power_bitmap,>failure_power_bitmap,>failure_power_bitmap
-
-failure_power_bitmap
-        ; pic/power.png scaled to 132x99 and packed as 4-bit grayscale.
-        ; It expands 2x at runtime to 264x198, nearly filling 320x200.
-        ins 'atari/gameover-power.4bpp'
-
-success_bitmap
-        ; pic/success.png scaled to 132x99 and packed as four grayscale levels.
-        ; It expands 2x at runtime to a 264x198 victory picture.
-        ins 'atari/success-screen.2bpp'
-
-title_bitmap
-        ; pic/girl1.png scaled into a 160x100 four-level title bitmap.
-        ; It expands 2x at runtime, saving 4 KB for the success artwork.
-        ins 'atari/title-screen.2bpp'
-
-briefing_bitmap
-        ; First 50 rows of the 160x100 repair image. Keeping this block below
-        ; $9000 prevents MEMAC-A from hiding it while it is being drawn.
-        ins 'atari/repair-screen-top.2bpp'
-
-        org $A000
-shower_bitmap
-        ; pic/shower.png centre-cropped to 8:5, scaled to 160x100, and packed 2bpp.
-        ; It expands 2x to fill the complete 320x200 VBXE framebuffer.
-        ins 'atari/shower-screen.2bpp'
 
         org $B000
 
@@ -4945,7 +3864,6 @@ event_code      dta 0,0,0,0
 event_draw_idx  dta 0
 event_scan      dta 0
 event_tries     dta 0
-event_window_by_difficulty dta 10,12,15
 
 .proc event_random
         lda event_rng
@@ -4984,7 +3902,7 @@ event_window_by_difficulty dta 10,12,15
         sbc #5
         bcs ?mod
 ?ready clc
-        adc #1                  ; blank pause of 1..5 seconds between events
+        adc #4                  ; blank pause of 4..8 seconds between events
         ldx difficulty
         beq ?store
         clc
@@ -5017,8 +3935,8 @@ event_window_by_difficulty dta 10,12,15
         sta event_radio_offer
         jsr event_random
         and #3
-        cmp #3                  ; three out of four events are robot trades
-        beq ?code
+        cmp #0                  ; one in four offers is a robot trade
+        bne ?code
 
         ; Some robot offers grant a normal resource while adding one point of
         ; Radioactive as the cost instead of deducting a normal resource.
@@ -5148,6 +4066,10 @@ event_window_by_difficulty dta 10,12,15
         lda #0
         sta event_desc
 ?prepare_code
+        jmp prepare_final_code
+.endp
+
+.proc prepare_final_code
         lda #0
         sta event_entered
         ldx #0
@@ -5175,7 +4097,7 @@ event_window_by_difficulty dta 10,12,15
         bne ?trade_running
         lda #4                  ; unanswered trade is rejected
         sta event_type
-        lda #20
+        lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp draw_event_panel
 ?trade_running
@@ -5250,7 +4172,7 @@ digit_scan_codes
         sta CH
         lda #4
         sta event_type
-        lda #20                 ; show result and category together for 0.4 seconds
+        lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jsr draw_event_panel
         sec
@@ -5276,8 +4198,7 @@ digit_scan_codes
         jsr draw_event_panel
         sec
         rts
-?wrong  jsr draw_event_panel     ; wrong digits are ignored and never displayed
-        sec
+?wrong  sec                     ; no change to the code or cursor
         rts
 ?complete
         jsr event_code_success
@@ -5338,7 +4259,7 @@ digit_scan_codes
         jsr add_event_resource
         lda #3
         sta event_type
-        lda #20
+        lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
 .endp
@@ -5366,7 +4287,7 @@ digit_scan_codes
 ?prevented
         lda #3
         sta event_type
-        lda #20
+        lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
 .endp
@@ -5395,7 +4316,7 @@ digit_scan_codes
         sta radioactive
 ?missed lda #5
         sta event_type
-        lda #20
+        lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
 .endp
@@ -5419,19 +4340,58 @@ digit_scan_codes
 ?done   rts
 .endp
 
-.proc draw_event_digits        ; four target digits at the current text cursor
-        lda #C_VALUE
-        sta text_col
+; Keep all four slots fixed, even when the jump timer owns the left side.
+.proc draw_event_digits
+        lda #24
+        sta text_pitch
+        lda #217
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #140
+        sta text_y
         ldx #0
 ?digit  stx event_draw_idx
+        lda text_x
+        sec
+        sbc #5
+        sta calc_x
+        lda text_x+1
+        sbc #0
+        sta calc_x+1
+        lda #138
+        sta calc_y
+        lda #17
+        sta fr_w
+        lda #0
+        sta fr_w+1
+        lda #11
+        sta fr_h
+        lda #C_BEV_DK
         cpx event_entered
-        bcc ?hidden
+        bne ?face
+        lda #C_SELECT
+?face   sta fr_col
+        jsr fill_rect
+        ldx event_draw_idx
+        cpx event_entered
+        bne ?glyph
+        lda #148
+        sta calc_y
+        lda #1
+        sta fr_h
+        lda #C_VALUE
+        sta fr_col
+        jsr fill_rect
+?glyph  ldx event_draw_idx
+        lda #C_VALUE
+        cpx event_entered
+        bcs ?draw
+        lda #109                ; same dim shade as an inactive shortcut
+?draw   sta text_col
         lda event_code,x
         clc
         adc #16
-        bne ?draw
-?hidden lda #0                  ; correct leading digits disappear
-?draw
         jsr draw_char
         ldx event_draw_idx
         inx
@@ -5440,63 +4400,49 @@ digit_scan_codes
         rts
 .endp
 
-event_width_normal_lo dta <0,<27,<55,<82,<110,<138,<165,<193,<220,<248,<276,<276,<276,<276,<276,<276
-event_width_normal_hi dta >0,>27,>55,>82,>110,>138,>165,>193,>220,>248,>276,>276,>276,>276,>276,>276
-event_width_easy_lo dta <0,<23,<46,<69,<92,<115,<138,<161,<184,<207,<230,<253,<276,<276,<276,<276
-event_width_easy_hi dta >0,>23,>46,>69,>92,>115,>138,>161,>184,>207,>230,>253,>276,>276,>276,>276
-event_width_very_easy_lo dta <0,<18,<37,<55,<74,<92,<110,<129,<147,<166,<184,<202,<221,<239,<258,<276
-event_width_very_easy_hi dta >0,>18,>37,>55,>74,>92,>110,>129,>147,>166,>184,>202,>221,>239,>258,>276
+event_width_normal dta 0,19,38,58,77,96,115,134,154,173,192,192,192,192,192,192
+event_width_easy dta 0,16,32,48,64,80,96,112,128,144,160,176,192,192,192,192
+event_width_very_easy dta 0,13,26,38,51,64,77,90,102,115,128,141,154,166,179,192
 
 .proc draw_event_progress
-        lda #20
+        lda #112
         sta calc_x
         lda #0
         sta calc_x+1
+        sta fr_w+1
         lda #165
         sta calc_y
-        lda #<276
+        lda #192
         sta fr_w
-        lda #>276
-        sta fr_w+1
         lda #2
         sta fr_h
         lda #C_SELECT
         sta fr_col
         jsr fill_rect
         ldx event_window
-        lda difficulty
-        beq ?normal_width
-        cmp #1
-        beq ?easy_width
-        lda event_width_very_easy_lo,x
-        sta fr_w
-        lda event_width_very_easy_hi,x
-        jmp ?width_ready
-?easy_width
-        lda event_width_easy_lo,x
-        sta fr_w
-        lda event_width_easy_hi,x
-        jmp ?width_ready
-?normal_width
-        lda event_width_normal_lo,x
-        sta fr_w
-        lda event_width_normal_hi,x
-?width_ready
-        sta fr_w+1
-        ora fr_w
+        ldy difficulty
+        beq ?normal
+        dey
+        beq ?easy
+        lda event_width_very_easy,x
+        jmp ?ready
+?easy   lda event_width_easy,x
+        jmp ?ready
+?normal lda event_width_normal,x
+?ready  sta fr_w
         beq ?done
         lda #C_COOLDOWN
         sta fr_col
-        jsr fill_rect
+        jmp fill_rect
 ?done   rts
 .endp
 
 .proc draw_event_effect
-        lda #240
+        lda #<284
         sta price_x
-        lda #0
+        lda #>284
         sta price_x+1
-        lda #157
+        lda #152
         sta price_y
         lda event_mode
         cmp #2
@@ -5532,80 +4478,69 @@ hazard_desc_hi dta >s_event_leak,>s_event_fire,>s_event_surge,>s_event_core
 trade_desc_lo dta <s_trade_opportunity,<s_trade_want,<s_trade_option,<s_trade_offer
 trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_offer
 
-.proc draw_event_panel
-        lda #12
+.proc paint_event
+        lda #137
+        ldy #32
+        jsr panel_band
+        lda event_type
+        bne ?active
+        jmp draw_jump
+?active lda #104
         sta calc_x
         lda #0
         sta calc_x+1
-        lda #145               ; clear the panel and the small label above it
-        sta calc_y
-        lda #296&255
-        sta fr_w
-        lda #296/256
         sta fr_w+1
-        lda #24
+        lda #137
+        sta calc_y
+        lda #208
+        sta fr_w
+        lda #32
         sta fr_h
         lda #C_WIN
         sta fr_col
         jsr fill_rect
-
+        jsr draw_jump
         lda event_type
-        bne ?active
-        rts
-?active
-        lda #12
-        sta calc_x
-        lda #151
-        sta calc_y
-        lda #296&255
-        sta fr_w
-        lda #296/256
-        sta fr_w+1
-        lda #18
-        sta fr_h
-        lda #C_BORDER
-        sta fr_col
-        jsr fill_round_rect
-        lda #14
-        sta calc_x
-        lda #153
-        sta calc_y
-        lda #292&255
-        sta fr_w
-        lda #292/256
-        sta fr_w+1
-        lda #14
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_round_rect
-
-        ; Label the event category above the upper-left edge using the same
-        ; compact 3x5 font as the footer legend.
-        lda #20
-        sta tiny_x
-        lda #0
-        sta tiny_x+1
-        lda #146
-        sta tiny_y
-        lda event_type
-        cmp #1
-        beq ?opportunity_label
         cmp #2
-        beq ?challenge_label
-        lda event_mode           ; completed robot trades remain opportunities
+        bne ?other
+        lda jump_ready
+        bne ?digits
+        lda #111
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #140
+        sta text_y
+        lda #<s_enter_code
+        ldx #>s_enter_code
+        ldy #C_COOLDOWN
+        jsr text_at
+?digits jsr draw_event_digits
+        lda #7                  ; room for CLEAR RADIOACTIVE LEAK and its effect
+        bne ?body
+?other  lda event_mode
         cmp #4
-        beq ?opportunity_label
-?challenge_label
-        lda #<s_event_challenge
-        ldx #>s_event_challenge
-        bne ?draw_category
-?opportunity_label
+        bne ?compact
+        lda #210
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #139
+        sta text_y
         lda #<s_trade_opportunity
         ldx #>s_trade_opportunity
-?draw_category
-        jsr draw_tiny_text
+        ldy #C_COOLDOWN
+        jsr text_at
+?compact lda #6
+?body   sta text_pitch
+        jsr event_body
+        lda #8
+        sta text_pitch
+        rts
+.endp
 
+s_enter_code dta c'ENTER CODE',0
+.proc event_body
         lda event_type
         cmp #1
         beq ?decision
@@ -5614,11 +4549,11 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         jmp ?result
 
 ?decision
-        lda #20
+        lda #111
         sta text_x
         lda #0
         sta text_x+1
-        lda #157
+        lda #152
         sta text_y
         ldx event_trade_desc
         lda trade_desc_lo,x
@@ -5629,11 +4564,11 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         ldx txt_ptr+1
         ldy #C_TITLE
         jsr text_at
-        lda #124
+        lda #204
         sta price_x
         lda #0
         sta price_x+1
-        lda #157
+        lda #152
         sta price_y
         lda #1
         ldx event_source
@@ -5649,11 +4584,11 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         ldx event_dest
         ldy #11
         jsr draw_price_term
-        lda #252
+        lda #<280
         sta text_x
-        lda #0
+        lda #>280
         sta text_x+1
-        lda #157
+        lda #152
         sta text_y
         lda #<s_event_yes_no
         ldx #>s_event_yes_no
@@ -5661,11 +4596,11 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         jsr text_at
         jmp draw_event_progress
 
-?code   lda #20
+?code   lda #111
         sta text_x
         lda #0
         sta text_x+1
-        lda #157
+        lda #152
         sta text_y
         ldx event_desc
         lda event_mode
@@ -5701,18 +4636,15 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         ldx txt_ptr+1
         ldy #C_TITLE
         jsr text_at
-        lda #200
-        sta text_x
-        jsr draw_event_digits
         jsr draw_event_effect
         jmp draw_event_progress
 
 ?result
-        lda #20
+        lda #111
         sta text_x
         lda #0
         sta text_x+1
-        lda #157
+        lda #152
         sta text_y
         lda event_type
         cmp #4
@@ -5785,11 +4717,11 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
         bne ?draw_result_effect
         lda event_radio_offer
         beq ?draw_result_effect
-        lda #216
+        lda #<259
         sta price_x
-        lda #0
+        lda #>259
         sta price_x+1
-        lda #157
+        lda #152
         sta price_y
         lda #1
         ldx #7
@@ -5807,7 +4739,6 @@ trade_desc_hi dta >s_trade_opportunity,>s_trade_want,>s_trade_option,>s_trade_of
 .endp
 
 s_trade_opportunity dta c'OPPORTUNITY',0
-s_event_challenge  dta c'CHALLENGE',0
 s_trade_want      dta c'DO YOU WANT',0
 s_trade_option    dta c'HAVE OPTION',0
 s_trade_offer     dta c'ROBOT OFFER',0
@@ -5834,46 +4765,8 @@ s_event_failed    dta c'CODE FAILED',0
 s_event_missed    dta c'SALVAGE MISSED',0
 
 .proc draw_relax_bitmap
-        jsr wait_blit
-        lda #0
-        sta title_bank
-        lda #BANK_EN
-vbreg_relax_bank_on
-        sta VBXE_BANK_SEL
-        lda #<shower_bitmap
-        sta srcp
-        lda #>shower_bitmap
-        sta srcp+1
-        lda #<MEMW
-        sta dstp
-        lda #>MEMW
-        sta dstp+1
-        lda #100
-        sta title_rows
-?row   lda srcp
-        sta title_row_src
-        lda srcp+1
-        sta title_row_src+1
-        jsr expand_briefing_row
-        lda srcp
-        sta title_next_src
-        lda srcp+1
-        sta title_next_src+1
-        lda title_row_src
-        sta srcp
-        lda title_row_src+1
-        sta srcp+1
-        jsr expand_briefing_row
-        lda title_next_src
-        sta srcp
-        lda title_next_src+1
-        sta srcp+1
-        dec title_rows
-        bne ?row
-        lda #0
-vbreg_relax_bank_off
-        sta VBXE_BANK_SEL
-        rts
+        ldx #2
+        jmp draw_scene
 .endp
 
 .proc draw_relax_modal
@@ -6006,8 +4899,303 @@ relax_type_skip dta 0
 .endp
 
         org $1000
-briefing_bitmap_tail
-        ; Final 50 repair rows, stored in otherwise unused RAM below main.
-        ins 'atari/repair-screen-tail.2bpp'
+jump_ready dta 0
+jump_sec dta 0
+jump_frac dta 0
+s_ready_jump dta c'SPACE TO JUMP',0
+s_jump_time dta c'JUMP IN       ',0
 
+.proc draw_jump
+        lda jump_ready
+        beq ?done
+        ; Glyphs are transparent. Erase the previous countdown before printing.
+        lda #104
+        ldx #138
+        ldy #105
+        jsr clear_hud
+        lda #105
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #139
+        sta text_y
+        ldy #C_TITLE
+        lda jump_sec
+        bne ?count
+        lda #<s_ready_jump
+        ldx #>s_ready_jump
+        jmp text_at
+?count  lda #<s_jump_time
+        ldx #>s_jump_time
+        jsr text_at
+        lda #169
+        sta text_x
+        lda jump_sec
+        jsr draw_2digit
+        lda event_type
+        bne ?done
+        jmp draw_charge
+?done   rts
+.endp
+
+; In the last 30 seconds the communications scope doubles as the drive
+; charge meter. An emergency or a result always owns this region first.
+.proc draw_charge
+        lda #187
+        ldx #138
+        ldy #126
+        jsr clear_hud
+        lda #104
+        sta calc_x
+        lda #0
+        sta calc_x+1
+        lda #146
+        sta calc_y
+        lda #<209
+        sta fr_w
+        lda #>209
+        sta fr_w+1
+        lda #23
+        sta fr_h
+        lda #C_WIN
+        sta fr_col
+        jsr fill_rect
+        lda #110
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #154
+        sta text_y
+        lda #<s_charge
+        ldx #>s_charge
+        ldy #C_VALUE
+        jsr text_at
+        lda #215
+        ldx #153
+        ldy #90
+        jsr clear_hud
+        lda #88
+        sta fr_col
+        jsr fill_rect
+        lda #30
+        sec
+        sbc jump_sec
+        beq ?done
+        sta fr_w
+        asl
+        clc
+        adc fr_w
+        sta fr_w
+        lda #5
+        sta fr_h
+        lda #154
+        sta calc_y
+        lda #114
+        sta fr_col
+        jsr fill_rect
+        lda #3
+        sta fr_h
+        lda #132
+        sta fr_col
+        jsr fill_rect
+        lda #1
+        sta fr_h
+        lda #150
+        sta fr_col
+        jmp fill_rect
+?done   rts
+s_charge dta c'DRIVE CHARGE',0
+.endp
+
+.proc start_jump
+        lda jump_ready
+        beq ?done
+        lda jump_sec
+        bne ?done
+        lda event_type
+        beq ?start
+        cmp #3
+        bcc ?done
+?start  lda #30
+        sta jump_sec
+        lda #50
+        sta jump_frac
+        jmp draw_jump
+?done   rts
+.endp
+
+.proc tick_jump
+        lda jump_sec
+        beq ?done
+        dec jump_frac
+        bne ?done
+        lda #50
+        sta jump_frac
+        dec jump_sec
+        lda jump_sec
+        beq ?drain
+        cmp #20
+        beq ?drain
+        cmp #10
+        bne ?update
+?drain  dec health
+        jsr check_end
+        lda game_mode
+        bne ?done
+        ldx #0
+        jsr draw_system_status
+        lda jump_sec
+        beq ?win
+        cmp #20
+        bne ?update
+        lda #1                  ; last challenge is a three-power hazard
+        sta event_mode
+        lda #0
+        sta event_dest
+        lda #3
+        sta event_gain
+        lda #2
+        sta event_desc
+        jsr prepare_final_code
+?update jmp draw_jump
+?win    lda #1
+        sta game_mode
+        jsr clear_end_overlays
+        jmp draw_end
+?done   rts
+.endp
+
+confirm_idx dta $FF
+s_confirm dta c'LETHAL - REPEAT',0
+s_source_free dta c'+10 POWER FREE',0
+
+.proc clear_hud             ; A=x, X=y, Y=width
+        sta calc_x
+        stx calc_y
+        sty fr_w
+        lda #0
+        sta calc_x+1
+        sta fr_w+1
+        lda #8
+        sta fr_h
+        lda #C_WIN
+        sta fr_col
+        jmp fill_rect
+.endp
+
+.proc draw_operation_time
+        lda special_sec,x
+        beq ?done
+        stx ?index
+        lda row_y_tab,x
+        clc
+        adc #3
+        sta text_y
+        tax
+        lda #220
+        ldy #16
+        jsr clear_hud
+        lda #220
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #C_TITLE
+        sta text_col
+        ldx ?index
+        lda special_sec,x
+        jsr draw_2digit
+        ldx ?index
+?done   rts
+?index  dta 0
+.endp
+
+.proc manual_action
+        ldx selected
+        jsr action_active
+        bcs ?ready
+        jmp action_denied
+?ready  lda special_available,x
+        bne ?act
+        lda cost_pwr,x
+        cmp health
+        bcs ?warn
+        lda cost_lif,x
+        cmp health+1
+        bcs ?warn
+        lda cost_prc,x
+        cmp health+2
+        bcc ?act
+?warn   lda message_timer
+        beq ?prompt
+        cpx confirm_idx
+        beq ?act
+?prompt stx confirm_idx
+        lda #<s_confirm
+        ldx #>s_confirm
+        jmp show_warning
+?act    lda #0
+        sta message_timer
+        jmp perform_action
+.endp
+
+.proc show_warning
+        pha
+        txa
+        pha
+        lda #120
+        sta message_timer
+        jsr clear_warning
+        lda #164
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda #66
+        sta text_y
+        pla
+        tax
+        pla
+        ldy #C_OFFLINE
+        jmp text_at
+.endp
+
+.proc tick_warning
+        lda message_timer
+        beq ?done
+        dec message_timer
+        bne ?done
+        jmp draw_rows
+?done   rts
+.endp
+
+.proc clear_warning
+        lda #164
+        ldx #66
+        ldy #146
+        jmp clear_hud
+.endp
+
+.proc draw_choice_detail
+        lda modal_type
+        cmp #1
+        bne ?normal
+        lda modal_idx
+        bne ?normal
+        lda special_done+3
+        beq ?normal
+        lda #70
+        sta text_x
+        lda #0
+        sta text_x+1
+        lda modal_y
+        clc
+        adc #10
+        sta text_y
+        lda #<s_source_free
+        ldx #>s_source_free
+        ldy #C_ONLINE
+        jmp text_at
+?normal jmp draw_modification_detail
+.endp
+
+        icl 'atari/phosphor.inc'
         run main

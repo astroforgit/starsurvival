@@ -474,6 +474,7 @@ function enterGame() {
   soundtrack.stopNarration();
   transition.classList.add("is-active");
   window.setTimeout(() => {
+    try { localStorage.setItem("abyss.visited","1"); } catch {}
     window.location.assign(new URL("../launch/", window.location.href));
   }, 900);
 }

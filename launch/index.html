@@ -28,17 +28,17 @@
       <article>
         <span class="step">01</span>
         <h2>Stabilize resources</h2>
-        <p>Generate Power, cycle Life Support, and mine Processing material. Every action produces one resource while consuming others.</p>
+        <p>Generate Power twice with P, then cycle Life Support twice with L. Use O to replenish Processing. Keep all three above zero.</p>
       </article>
       <article>
         <span class="step">02</span>
         <h2>Repair the ship</h2>
-        <p>Restore Engineering, Guidance, Engines, and Sensors. Repairs add permanent system load, deducted from Power or Life Support every 20 seconds.</p>
+        <p>Repair Engineering with E and open Amount with A to unlock the remaining systems. Watch the load timers before spending Power or Life Support.</p>
       </article>
       <article>
         <span class="step">03</span>
         <h2>Escape the abyss</h2>
-        <p>Bring every main system to ONLINE status while keeping every critical resource above zero. Special operations unlock as repairs progress.</p>
+        <p>Scan, plot a course, activate the jump drive and install the source. Restore all four systems to 8. Press J on the web or Space on Atari to start a 30-second jump.</p>
       </article>
     </section>
 
@@ -57,7 +57,7 @@
         <h2 id="systems-heading">Resource logic</h2>
         <ul>
           <li><strong>Power / Life Support / Processing</strong> fuel repair actions and must never reach zero.</li>
-          <li><strong>Radioactive</strong> is an inverse resource. It begins at zero and rises through failed leaks or dangerous offers.</li>
+          <li><strong>Radioactive</strong> is an inverse resource. At ten points, radiation destroys the ship. Solar storm starts at five.</li>
           <li><strong>Amount / Auto / Speed</strong> modifications increase output, automate actions, or reduce cooldowns.</li>
         </ul>
       </section>
@@ -65,17 +65,18 @@
       <section class="panel" aria-labelledby="events-heading">
         <h2 id="events-heading">Emergency channel</h2>
         <ul>
-          <li>Respond to robot exchanges with <kbd>Y</kbd> or <kbd>N</kbd>.</li>
-          <li>Enter displayed four-digit codes before the ten-second window closes.</li>
-          <li>Failed hazards damage resources; failed radioactive leaks increase contamination.</li>
+          <li>Answer offers and dilemmas with <kbd>Y</kbd> or <kbd>N</kbd>.</li>
+          <li>Enter displayed four-digit codes before the timer runs out.</li>
+          <li>During the jump, lose one extra Power every ten seconds. Solve the final code to avoid losing three more.</li>
         </ul>
       </section>
 
       <section class="panel" aria-labelledby="controls-heading">
         <h2 id="controls-heading">Operator controls</h2>
         <ul>
-          <li><kbd>P</kbd> <kbd>L</kbd> <kbd>O</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>N</kbd> <kbd>S</kbd> activate systems directly.</li>
-          <li><kbd>A</kbd> Amount, <kbd>U</kbd> Automation, and <kbd>D</kbd> Speed install modifications.</li>
+          <li><kbd>P</kbd> <kbd>L</kbd> <kbd>O</kbd> <kbd>E</kbd> <kbd>G</kbd> <kbd>I</kbd> <kbd>S</kbd> activate systems directly.</li>
+          <li><kbd>A</kbd> Amount, <kbd>U</kbd> Automation, and <kbd>D</kbd> Speed open modifications. Choose with P, L or O.</li>
+          <li>On the web, tap rows to act, press C for crew or Esc for the menu. Repeat a lethal action to confirm. Automatic production still spends resources.</li>
         </ul>
       </section>
     </div>

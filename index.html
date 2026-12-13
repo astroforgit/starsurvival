@@ -6,9 +6,11 @@
   <meta name="theme-color" content="#020805">
   <title>Cosmic Abyss</title>
   <script>
+    let seen = false;
+    try { seen = !!localStorage.getItem("abyss.visited"); } catch {}
     const destination = new URLSearchParams(window.location.search).get("intro") === "complete"
       ? "./launch/"
-      : "./intro/";
+      : seen ? "./game/" : "./intro/";
     window.location.replace(new URL(destination, window.location.href));
   </script>
 </head>

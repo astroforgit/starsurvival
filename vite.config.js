@@ -26,13 +26,21 @@ function directoryRoutes() {
 }
 
 function atariDownload() {
+  const executable = resolve(import.meta.dirname, "atari/cosmic-abyss.xex");
   return {
     name: "cosmic-abyss-atari-download",
+    configureServer(server) {
+      server.middlewares.use("/cosmic-abyss.xex", (_request, response) => {
+        response.setHeader("Content-Type", "application/octet-stream");
+        response.setHeader("Content-Disposition", 'attachment; filename="cosmic-abyss.xex"');
+        response.end(readFileSync(executable));
+      });
+    },
     generateBundle() {
       this.emitFile({
         type: "asset",
         fileName: "cosmic-abyss.xex",
-        source: readFileSync(resolve(import.meta.dirname, "atari/cosmic-abyss.xex"))
+        source: readFileSync(executable)
       });
     }
   };

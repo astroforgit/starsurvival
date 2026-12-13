@@ -1,8 +1,9 @@
 # Cosmic Abyss
 
 Cosmic Abyss is a real-time spaceship survival game with two maintained
-implementations: an Atari 8-bit VBXE build and a browser version that mirrors
-the Atari rules and 320x200 systems console.
+implementations: an Atari 8-bit VBXE build and a browser edition. Both use a 320x200 console,
+the same resource economy and a final 30-second jump. The web edition adds
+crew abilities, scenarios, new encounters, sound, saves and replays.
 
 Cosmic Abyss is heavily inspired by [Ravaged Space](https://straker.itch.io/ravaged-space),
 the original text-based incremental survival game created by Steven Lambert.
@@ -19,14 +20,20 @@ the original text-based incremental survival game created by Steven Lambert.
 |   `-- intro.js                  Story playback and game handoff
 |-- launch/                       Post-intro operations briefing
 |   |-- index.html                Platform selection and instructions
-|   |-- launch.css                Technical briefing presentation
-|   `-- launch.js                 Atari build download link
+|   `-- launch.css                Technical briefing presentation
 |-- src/
-|   |-- game.js                   Browser game logic and canvas renderer
+|   |-- game.js                   Browser entry
+|   |-- main.js                   Menu, local saves, replay and clock
+|   |-- engine/                   Simulation, events, balance and input rules
+|   |-- renderer/                 Console artwork and instrumentation
+|   |-- input/                    Keyboard, touch and pointer bindings
+|   |-- audio.js                  Synthesized console sounds
 |   `-- styles.css                Responsive console and controls
 |-- atari/
 |   |-- cosmic-abyss.asm         MADS/VBXE source
-|   `-- cosmic-abyss.xex         Built Atari executable
+|   |-- cosmic-abyss.xex         Built Atari executable
+|   `-- balance.inc              Generated difficulty and upgrade tables
+|-- tests/                        JavaScript tests and 6502 comparison
 |-- docs/
 |   `-- vbxe-fx-1.26-pl.pdf       VBXE hardware reference
 |-- legacy/
@@ -40,16 +47,16 @@ Generated web output is written to `dist/`; installed packages live in
 
 ## Browser development
 
-Requires Node.js and npm.
+Tested with Node.js 22.14 and npm.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
 Open the URL printed by Vite, normally `http://localhost:5173/`.
 
-Starting the browser game opens the cinematic prologue under `intro/`. Its start
+On first visit the root page opens the cinematic prologue under `intro/`. Its start
 screen waits for Space, Enter, or the Begin Transmission button so browsers can
 unlock the soundtrack and first narration in sync. Space, Enter, click, or tap
 then advances the story; Escape or the Skip Intro button opens the post-intro
@@ -76,6 +83,35 @@ npm run build       # production build in dist/
 npm run preview     # serve the production build locally
 ```
 
+## Flight deck
+
+After the first transmission, the root page opens the flight deck. Use **Replay intro**
+to watch again or **How to play** to open the briefing and Atari download.
+**Continue** resumes the current flight. Starting a new game replaces that save.
+The game saves in this browser every two seconds and when leaving the console.
+Escape pauses or closes a popup. Restart retries the same seed. A new game uses
+a random seed unless one is entered under Settings. Enter a seed from another
+flight with the same mission and difficulty to reproduce the starting conditions.
+Watch last flight replays the last completed run, including failed attempts.
+
+Choose Orpheus for the base mission, Solar storm for five starting radiation points,
+or Blackout for one Power and six Processing. Escape without crew assistance for
+Solo, finish with zero radiation for Clean exit, or escape in three minutes or
+less for the time award. Each alternate mission also has an escape award.
+
+Press C for the crew roster. Each crew member can help once per flight.
+Select a main system with the arrows before calling Mara for a free repair.
+Lyra decodes an alien signal, Elias grants five extra response seconds and
+TeeDeeCee solves a code. Oren previews the next encounter, Iona removes two
+radiation points, Cassian collects a free trade and Niko restores two air.
+Ineligible calls do not use the ability.
+
+Web encounters include reactor overload (lock Engineering for 15 seconds or
+take two radiation), wreck salvage (risk one Processing for a chance at four
+resource points), oxygen damage (lose one repair point or add one recurring air
+load) and alien signals (permanently increase air yield). A timeout selects N.
+Automatic production spends resources even when its output is already full.
+
 ## GitHub Pages
 
 Pushing `main` deploys the web game and cinematic intro automatically through
@@ -84,7 +120,7 @@ Pushing `main` deploys the web game and cinematic intro automatically through
 
 The deployed routes are:
 
-- Intro (starting page): `https://astroforgit.github.io/starsurvival/`
+- First visit or flight deck: `https://astroforgit.github.io/starsurvival/`
 - Intro (direct route): `https://astroforgit.github.io/starsurvival/intro/`
 - Operations briefing: `https://astroforgit.github.io/starsurvival/launch/`
 - Game: `https://astroforgit.github.io/starsurvival/game/`
@@ -105,11 +141,20 @@ npm run build:artwork
 npm run build:atari
 ```
 
-The artwork step recreates the face-preserving four-level title conversion and
-the split repair-screen data used to avoid the VBXE CPU window. It requires
-Python and Pillow. The Atari step requires MADS and assembles
-`atari/cosmic-abyss.asm` into `atari/cosmic-abyss.xex` for a VBXE-equipped Atari
-or compatible emulator.
+The optional artwork step uses Python and Pillow to pack seven matching green
+illustrations from `pic/*-hd.png` into `atari/scenes/`. Each packed file contains a
+320×200 surface with two pixels per byte and 16 green shades. The ending
+pictures occupy a 264×198 window inside that surface. The power failure
+uses a new illustration based on the original portrait. Oxygen and processing
+failures have their own scenes. The browser uses the full source illustrations
+on a 1280×800 ending canvas.
+
+MADS assembles the checked-in scene data into `atari/cosmic-abyss.xex`.
+The loader reuses $1000–$8CFF to transfer one scene at a time into VBXE
+memory at $10000–$37FFF and $60000–$6FFFF. Each scene is unpacked into the
+back buffer at $50000 when needed. The XEX needs a VBXE-equipped Atari
+or compatible emulator. From WSL, `./run.sh` starts the local Altirra
+installation. Set `ALTIRRA_EXE` to override its WSL path.
 
 Atari controls:
 
@@ -118,7 +163,8 @@ Atari controls:
 - keyboard `P/L/O/E/G/I/S` performs the corresponding action directly
 - keyboard `A/U/D` purchases Amount, Auto, or Speed directly
 - keyboard `Y/N` accepts or rejects a random robot trade
-- number keys enter the displayed four-digit emergency code
+- number keys enter the four-digit emergency code. The underline marks the next digit. Correct digits dim in place and wrong keys leave the code unchanged.
+- Space when ready starts the 30-second jump
 - Space after game over starts a new game
 
 ## Game rules
@@ -142,46 +188,47 @@ main-system load receives a small first-cycle offset, so deductions remain
 staggered instead of combining into one potentially lethal hit.
 
 New actions unlock as repairs progress. The three modifications improve resource
-yield, add automatic production, and shorten cooldowns. The player wins when all
-four main systems reach ONLINE status (8/10). Any system reaching zero destroys
-the ship.
+yield, add automatic production, and shorten cooldowns. Zero in any system or ten radiation ends the flight.
 
-Guidance, Engines, and Sensors unlock when the first Amount modification window
-is opened, matching the original progression trigger. Main systems have four
-repair levels and become unavailable after the fourth repair; their final-level
-Power and Life Support loads are included. Actions may be used even when their
-cost will destroy a resource system, so resource shortages remain lethal.
+Use Power twice, then Life Support twice. Repair Engineering and open Amount to
+unlock the remaining systems. Each main repair adds points up to eight. Main
+actions stop at eight unless a special operation is available. If a manual
+action would spend the final resource point, repeat it to confirm.
 
-The original special sequence is present: `Scan Sector`, `Plot Course`, `Activate
-JumpDrive`, then `Install Source`. Each special replaces its normal system action
-for a 20-second operation and opens a narrative popup on completion. Installing
-the source changes Generate Power to `+10` Power with no Processing cost.
+Complete the operations in order. Repair Sensors once to scan, Guidance twice
+to plot, Engines twice to activate the drive and Engineering twice to install
+the source. Each operation takes 20 seconds. Installing the source gives +10
+Power at zero Processing cost, permanently overriding the Power amount upgrade.
 
-### Atari gameplay simulation
+Once all four operations are complete and all main systems reach eight, finish
+any active event. Press J or tap Jump in the browser, or Space on Atari. During
+the 30-second countdown the ship spends one extra Power every ten seconds.
+Solve the emergency code at 20 seconds remaining or lose another three Power.
+The last drain and recurring loads must leave the ship alive.
 
-The accelerated simulator runs the assembly gameplay rules at a logical 50 Hz,
-including action cooldowns, independent recurring loads, unlocks, modifications,
-automatic actions, the four 20-second special operations, and random events:
+### Verification and simulation
 
 ```sh
-npm run simulate:atari -- --runs=255
-npm run simulate:atari -- --runs=1 --seed=1 --verbose
-npm run simulate:atari -- --difficulty=easy
+npm run balance             # regenerate atari/balance.inc after balance edits
+npm test                    # check tables, gameplay and deterministic replay
+npm run build:atari         # regenerate the tracked XEX with MADS
+python3 -m pip install py65==1.2.0  # inside a virtual environment
+npm run test:atari          # assemble, compare XEX and execute 6502 logic
+npm run simulate -- --runs=255
+npm run simulate -- --runs=1 --seed=1 --verbose
+npm run simulate -- --difficulty=easy --scenario=1
 ```
 
-Batch mode runs immediately. To watch a run with each simulated second scaled to
-1/100 of a real second, use `--scale=0.01`. Add `--no-events` to test the base
-resource economy without random salvage, hazards, or robot offers.
+The accelerated pilot drives the actual browser engine at 50 Hz. The older
+simulate:atari command remains an alias. Use --no-events to suppress random
+encounters while retaining the final emergency. Use --scale=0.01 for a timed
+action trace. Results describe one automated strategy.
 
-Victory has its own spaceport-jump popup. Every failed system has its own loss
-message, while a fully radioactive meter triggers a critical-radiation ending.
-
-Random events appear in the narrow panel below the system table. On Normal,
-robot events offer a one-point resource exchange for two points of another
-resource; easier modes increase the reward.
-Timed salvage and hazard events show a random four-digit code; entering it
-within the difficulty's response window collects the salvage or prevents the
-displayed resource loss.
+The separate Python test runs the assembled 6502 code with py65. It compares
+health, action counts and completed operations with browser checkpoints for
+each difficulty, including the final challenge and escape. It stubs VBXE drawing,
+suppresses incidental encounters and skips the Atari-only interlude. Hardware
+rendering and timing still need a VBXE system or compatible emulator.
 
 ## VBXE implementation
 
@@ -197,35 +244,47 @@ Action cooldown bars are updated at the Atari frame rate. They shrink linearly
 over 10 seconds, or 5 seconds after the speed modification. Every recurring-load
 bar uses its own frame-driven timer and phase.
 
-At startup, the game expands the Atari ROM character set at `$E000` into an 8x8
-mask font at VRAM `$038000`. Text, status bars, selection rows, windows, and
-messages are drawn with the VBXE blitter. The browser Canvas implementation keeps
-the same state-array ordering and closely matching game and drawing routines.
+The Atari console uses the custom console.fnt mask font at $038000 and
+96 green phosphor shades plus 32 palette slots for the radar sweep.
+Slots 192–250 animate the wireframe hull, occasional single-letter flicker
+and engine glow. The effects run every fourth game frame on a separate
+counter, leaving the gameplay random sequence and live readings alone. An XEX INIT
+segment decompresses console.lz into $040000 through $04FFFF. This surface
+holds the 320x200 panel, eight shaded icon sprites and three lamp strips.
+The blitter composes rows on a second surface at $050000, then copies the
+completed bands to the visible framebuffer. Routine timer ticks update
+only tracks that have changed at pixel resolution.
 
-System condition is displayed as ten individually bordered boxes, following the
-original browser interface. Eight custom 8x8 icons identify Power, Life Support,
-Processing, Radioactive, Engineering, Guidance, Engines, and Sensors. The browser and Atari
-versions share the same pixel masks; Atari expands them into coloured sprites at
-VBXE VRAM `$039000` and draws each icon with one transparent blit.
+Run `npm run panel` after editing atari/tools/panel.mjs and then
+`npm run build:atari`. The packed panel, font and palette are included
+in the source tree. No external files are required to play the XEX.
+
+The panel regression test runs the loader and rendering routines on py65.
+It models the memory window, palette and blitter at both register locations.
+With Pillow installed, `python3 tests/panel.py --out previews` exports
+the seven illustrations, console, event sequence, modification and jump screens. The test uses fixed game
+states and synchronous blits. It cannot measure display timing or tearing.
 
 Radioactive is an inverse resource displayed directly below Processing. It starts
 at zero and has no keyboard action. A failed four-digit `RADIOACTIVE LEAK` event
 adds two points on Normal (one on easier modes), while a successful
 `CLEAR RADIOACTIVE LEAK` event removes two, three, or four points depending on
-difficulty. These events only appear when the full change can be applied,
-and show their signed change beside the radioactive trefoil icon. Some robot
+difficulty. These events show their signed change beside the radioactive trefoil icon. Some robot
 offers grant two, three, or four points of a normal resource in exchange for
 adding one Radioactive point; both effects are displayed before accepting. Reaching ten
 Radioactive points immediately ends the mission.
 
-The 320x200 console uses compact `STATUS`, `ACTION`, `LOAD`, and `MODS` columns.
-System rows show icons only; the full icon names are collected in a two-line
-legend at the bottom.
+Each row includes its shortcut, icon, system name and a ten-segment gauge.
+Bright keys are available. Dim keys with padlocks show unlock requirements.
+Hollow, hatched and filled segments distinguish system conditions. MET shows
+mission elapsed time. The bright frame follows selection. Strips under COMMAND
+and LOAD track cooldowns and recurring costs. Three lights in the MOD column
+show Amount, Auto and Speed from left to right. The letters A, U and D
+indicate available upgrades.
 
-The first table column displays an action shortcut only while that action can be
-performed immediately. Keys disappear while locked, unaffordable, or cooling
-down. The narrow modification column similarly shows `A`, `U`, or `D` only while
-another resource-system modification can currently be installed.
+The wireframe ship stays visible while incoming messages and jump charge
+replace the waveform and radar. The four operation indicators below the
+scope brighten as the mission advances.
 
 Pressing a modification key pauses the game and opens the original three-choice
 workflow. `P` selects Power, `L` selects Life Support, and `O` selects Processing;

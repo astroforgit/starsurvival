@@ -34,6 +34,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check gameplay and generated tables
+        run: npm test
+
+      - name: Assemble and test the Atari release
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/tebe6502/Mad-Assembler/b54b2f504b6c77962ea7cb2fc65ca291347500e3/bin/linux_x86_64/mads -o "$RUNNER_TEMP/mads"
+          echo "4f5e3e4fa5a299d7f44611398eacaddf4cd04cb0ccf73f2455c368ec27c8b981  $RUNNER_TEMP/mads" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/mads"
+          export PATH="$RUNNER_TEMP:$PATH"
+          python3 -m venv "$RUNNER_TEMP/cpu"
+          source "$RUNNER_TEMP/cpu/bin/activate"
+          python3 -m pip install py65==1.2.0
+          npm run test:atari
+
       - name: Build for repository Pages URL
         run: npm run build -- --base /starsurvival/
 
