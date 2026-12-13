@@ -366,67 +366,152 @@ body {
   min-width: 0;
 }
 .console:has(#menu:not([hidden])) {
-  width: min(980px, 100%);
+  width: min(1120px, 100%);
 }
 #menu {
-  width: 100%;
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  border: 1px solid #28794a;
-  border-radius: 12px;
+  width: 100%;
+  grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+  border: 1px solid #53bb6d;
+  border-radius: 14px;
+  padding: 6px;
+  background: #020b06;
+  box-shadow: 0 0 0 4px #03130a, 0 24px 80px #000b, 0 0 42px #58ff7617;
   overflow: hidden;
-  background: #04130d;
-  box-shadow: 0 20px 70px #0009;
+}
+.portrait {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  background: radial-gradient(ellipse, #0d3317, #000 78%);
+  overflow: hidden;
+  border-radius: 9px 0 0 9px;
 }
 #art {
   width: 100%;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  object-fit: contain;
-  object-position: center;
+  height: auto;
+  display: block;
+  margin-bottom: 24px;
+}
+.portrait::after,
+.options::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(transparent 0 2px, #0002 2px 3px);
+}
+.telemetry {
+  position: absolute;
+  inset: auto 16px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: #87ed96;
+  font: bold clamp(10px, 1vw, 13px) monospace;
+  letter-spacing: 0.08em;
+}
+.telemetry::before,
+.options h2::after {
+  content: "";
+  height: 9px;
+  flex: 1;
+  background: repeating-linear-gradient(-55deg, #296939 0 3px, transparent 3px 7px);
+}
+.telemetry span:first-child {
+  order: -1;
 }
 .options {
+  position: relative;
   display: grid;
-  gap: 12px;
-  padding: clamp(20px, 4vw, 48px);
-  background: linear-gradient(125deg, #0b291c, #030e09);
+  gap: 8px;
+  padding: clamp(16px, 2.4vw, 32px);
+  border-left: 1px solid #347a49;
+  background: linear-gradient(120deg, #0a2818, #020c07);
 }
 .options h2 {
   margin: 0 0 8px;
-  letter-spacing: -0.06em;
-  font-size: clamp(28px, 4vw, 42px);
-  color: #e2ffea;
+  padding-bottom: 12px;
+  font: bold 22px/1 monospace;
+  text-shadow: 0 0 12px #61ff9166;
+  color: #c6ffcb;
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border-bottom: 1px solid #478c59;
 }
 .options small {
-  font-size: 11px;
-  line-height: 1.5;
-  color: #8bbca0;
+  color: #8ed499;
+  font: 12px/1.5 monospace;
 }
-.options small:first-child {
-  color: #ebc273;
-  letter-spacing: 0.14em;
+.options small:empty {
+  display: none;
 }
 .options :is(button, a, summary, label),
 dialog button {
-  display: block;
   text-align: left;
-  padding: 11px 14px;
+  padding: 10px 12px;
   font: 600 14px/1.3 monospace;
+}
+.options :is(button, a, summary) {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.options button {
+  border-radius: 2px;
+  box-shadow: none;
+  border: 1px solid #367947;
+  border-left: 3px solid #72df88;
+  background: #072313;
+  color: #acffb6;
 }
 .options a,
 summary {
-  color: #a2e4b7;
+  color: #90e9a1;
+  font-size: 13px;
+  text-decoration: none;
   cursor: pointer;
 }
-.options a:hover,
-summary:hover {
-  color: white;
+.options a {
+  padding-block: 4px;
 }
-.options #new {
-  background: #84f7a4;
-  color: #062113;
+.options a::before {
+  content: "> ";
+  color: #61b975;
 }
+.options :is(a, summary, button):hover {
+  color: #ebffeb;
+  background: #18432a;
+}
+.options #new,
+.options #resume {
+  background: #8df39c;
+  color: #031709;
+  border-color: #baffbd;
+  font-size: 16px;
+  text-shadow: none;
+}
+.options #new:hover,
+.options #resume:hover {
+  background: #bcffc7;
+}
+.options #resume:not([hidden]) + #new {
+  background: #0d321d;
+  color: #baffbd;
+  font-size: 14px;
+}
+.options #conditions {
+  margin: -3px 0 3px 12px;
+}
+.options #badges {
+  padding-top: 10px;
+  border-top: 1px solid #255733;
+}
+
 #seed {
   width: 130px;
 }
@@ -475,10 +560,16 @@ dialog small {
     grid-template-columns: 1fr;
   }
   #art {
-    height: 23svh;
-    object-position: 50% 35%;
+    max-height: 32svh;
+    object-fit: contain;
+    margin-bottom: 15px;
+  }
+  .telemetry {
+    inset: auto 8px 6px;
   }
   .options {
+    border-left: 0;
+    border-top: 1px solid #347a49;
     gap: 6px;
   }
   .controller {

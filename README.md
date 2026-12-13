@@ -156,6 +156,22 @@ back buffer at $50000 when needed. The XEX needs a VBXE-equipped Atari
 or compatible emulator. From WSL, `./run.sh` starts the local Altirra
 installation. Set `ALTIRRA_EXE` to override its WSL path.
 
+### Orpheus Drift
+
+Press `M` on the title screen or during play to cycle between music with
+effects, effects alone and silence. The web edition remembers this setting
+and starts its soundtrack on launch. Pausing the browser game pauses the music.
+
+The 32-bar score loops every 81.92 seconds at 50 Hz. On Atari a deferred VBI
+plays three POKEY voices and uses the fourth for percussion and priority
+sound effects. The three meters on the title screen show the melodic voices.
+The browser arrangement adds stereo synth pads, drums and echoes.
+
+The normal build uses the committed `atari/orpheus.bin` and `src/orpheus.mp3`.
+To edit the composition, change `atari/tools/score.py` and run
+`python3 atari/tools/score.py` with NumPy and FFmpeg installed, then rebuild.
+Run `npm run panel` to regenerate the menu strip and console graphics.
+
 Atari controls:
 
 - `D` on the title screen cycles `NORMAL`, `EASY`, and `VERY EASY`

@@ -1,7 +1,7 @@
 ; Each INIT copies one 32000-byte stage into eight consecutive 4K banks.
 ; Loader and stage both disappear when the main XEX segments arrive.
         org $8d00
-scene_banks dta $10,$18,$20,$28,$30,$60,$68
+scene_banks dta $10,$18,$20,$28,$30,$60,$68,$70
 .proc scene_init
         lda VBXE_VCTL
         cmp #$10
@@ -19,7 +19,11 @@ scene_banks dta $10,$18,$20,$28,$30,$60,$68
 ?memac  sta VBXE_MEMAC_CTRL
         ldx ?index
         inc ?index
-        lda scene_banks,x
+        cpx #7
+        bne ?scene
+        lda #$4c                ; final 320x48 menu stage is 60 pages
+        sta ?limit+1
+?scene  lda scene_banks,x
         ora #BANK_EN
         sta ?page
         lda #$10
@@ -36,7 +40,7 @@ scene_banks dta $10,$18,$20,$28,$30,$60,$68
         bne ?read
         inc ?read+2
         lda ?read+2
-        cmp #$8d
+?limit  cmp #$8d
         beq ?done
         inc ?write+2
         lda ?write+2
@@ -71,4 +75,7 @@ scene_banks dta $10,$18,$20,$28,$30,$60,$68
         ini scene_init
         org $1000
         ins 'atari/scenes/processing.4bpp'
+        ini scene_init
+        org $1000
+        ins 'atari/menu.raw'
         ini scene_init

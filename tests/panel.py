@@ -175,6 +175,16 @@ for i, name in enumerate(scenes):
     if i >= 3:
         assert all(vram[y*320] == vram[y*320+319] == 32 for y in range(200))
         assert any(vram[y*320+40:y*320+48].count(8 if i > 3 else 48) for y in range(177, 184))
+    if i == 0:
+        assert vram[0x70000:0x73c00] == Path("atari/menu.raw").read_bytes()
+        for mode in [1, 2, 0]:
+            setv("DIFFICULTY", mode)
+            setv("AUDIO_MODE", mode)
+            call("DRAW_TITLE_DIFFICULTY")
+            call("DRAW_TITLE_AUDIO")
+            call("AUDIO_TICK")
+            call("TITLE_METERS")
+        assert mem[A["TEXT_PITCH"]] == 8
     snap(name)
 mem[wait] = saved_wait
 call("GAME_INIT")

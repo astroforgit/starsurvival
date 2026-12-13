@@ -12,6 +12,7 @@ const keys = {
   n: "no",
   j: "jump",
   c: "crew",
+  m: "audio",
   escape: "close",
   enter: "fire",
   " ": "fire"

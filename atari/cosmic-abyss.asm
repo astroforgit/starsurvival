@@ -145,6 +145,7 @@ vbreg_main_vctl
         jsr font_expand
         jsr panel_palette
         jsr enable_display
+        jsr audio_install
         jsr draw_title_screen
         jsr wait_title_input
         jsr draw_briefing_screen
@@ -215,7 +216,11 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
 
 .proc loop
         jsr wait_frame
-        lda modal_type
+        lda CH
+        cmp #$25                ; M cycles music, effects only, silent
+        bne ?input
+        jsr audio_toggle
+?input  lda modal_type
         beq ?game
         jsr read_modal_keyboard
         jmp loop
@@ -291,6 +296,7 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
         lda #0
         sta selected
         sta frame50
+        sta fx_request
         sta met_minutes
         sta met_seconds
         sta sweep
@@ -781,6 +787,8 @@ names_hi dta >s_power,>s_life,>s_process,>s_engineer,>s_guidance,>s_engines,>s_s
 .endp
 
 .proc action_denied
+        lda #FX_DENIED
+        sta fx_request
         lda #$FF
         sta confirm_idx
         lda #<s_denied
@@ -1174,6 +1182,8 @@ auto_selected dta 0
         sta game_mode
         lda #7
         sta failure_system
+        lda #FX_LOSS
+        sta fx_request
         jsr clear_end_overlays
         jsr draw_end
         rts
@@ -1199,6 +1209,8 @@ auto_selected dta 0
 ?lose   lda #2
         sta game_mode
         stx failure_system
+        lda #FX_LOSS
+        sta fx_request
         jsr clear_end_overlays
         jsr draw_end
         rts
@@ -2027,71 +2039,7 @@ dn_ops                          ; :153-175  ARROW_BIG_DOWN
 ; Native-resolution illustrations, stored in VBXE VRAM by the INIT segments.
         icl 'atari/scene.inc'
 
-.proc draw_title_screen
-        ldx #0
-        jsr draw_scene
-        lda #68
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #164
-        sta calc_y
-        lda #184
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #31
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_round_rect
-        jsr draw_title_difficulty
-        lda #80
-        sta text_x
-        lda #0
-        sta text_x+1
-        lda #183
-        sta text_y
-        lda #<s_title_start
-        ldx #>s_title_start
-        ldy #C_VALUE
-        jmp text_at
-.endp
-
-difficulty_name_lo dta <s_difficulty_normal,<s_difficulty_easy,<s_difficulty_very_easy
-difficulty_name_hi dta >s_difficulty_normal,>s_difficulty_easy,>s_difficulty_very_easy
-.proc draw_title_difficulty
-        lda #68
-        sta calc_x
-        lda #0
-        sta calc_x+1
-        lda #166
-        sta calc_y
-        lda #184
-        sta fr_w
-        lda #0
-        sta fr_w+1
-        lda #10
-        sta fr_h
-        lda #C_WIN
-        sta fr_col
-        jsr fill_rect
-        lda #68
-        sta text_x
-        lda #0
-        sta text_x+1
-        lda #169
-        sta text_y
-        ldx difficulty
-        lda difficulty_name_lo,x
-        sta txt_ptr
-        lda difficulty_name_hi,x
-        sta txt_ptr+1
-        lda txt_ptr
-        ldx txt_ptr+1
-        ldy #C_VALUE
-        jmp text_at
-.endp
+        icl 'atari/menu.inc'
 
 brief_ptr dta a(0)
 brief_glyph dta 0
@@ -2347,12 +2295,19 @@ brief_skipped dta 0
         lda STRIG0
         beq ?release
 ?wait   jsr wait_frame
+        jsr title_meters
         lda STRIG0
         beq ?start
         lda CH
         and #$3F
         cmp #$21                ; Space
         beq ?start
+        cmp #$25
+        bne ?difficulty
+        jsr audio_toggle
+        jsr draw_title_audio
+        jmp ?wait
+?difficulty
         cmp #$3A                ; D cycles Normal/Easy/Very Easy
         bne ?wait
         lda #$FF
@@ -3826,10 +3781,6 @@ s_radioactive_line2 dta c'THE ORPHEUS DRIFTS ON.',0
 s_denied   dta c'LOCKED OR COOLING',0
 s_won      dta c'ALL MAIN SYSTEMS ONLINE!',0
 s_lost     dta c'A SHIP SYSTEM WAS DESTROYED.',0
-s_title_start dta c'PRESS SPACE TO START',0
-s_difficulty_normal dta c'D DIFFICULTY: NORMAL',0
-s_difficulty_easy dta c'D DIFFICULTY: EASY',0
-s_difficulty_very_easy dta c'D DIFFICULTY: VERY EASY',0
 s_brief_title dta c'SHIP EMERGENCY LOG',0
 s_brief_line1 dta c'AN ASTEROID STRIKE HAS LEFT',0
 s_brief_line2 dta c'YOUR SHIP DRIFTING IN DARKNESS.',0
@@ -3838,6 +3789,7 @@ s_brief_line4 dta c'ALIVE WHILE YOU REPAIR THE SHIP.',0
 s_brief_line5 dta c'RESTORE MAIN SYSTEMS AND ESCAPE.',0
 s_brief_start dta c'PRESS SPACE TO BEGIN',0
 
+        icl 'atari/audio.inc'
         org $B000
 
 ;=============================================================================
@@ -3936,7 +3888,7 @@ event_tries     dta 0
         jsr event_random
         and #3
         cmp #0                  ; one in four offers is a robot trade
-        bne ?code
+        jne ?code
 
         ; Some robot offers grant a normal resource while adding one point of
         ; Radioactive as the cost instead of deducting a normal resource.
@@ -3997,6 +3949,8 @@ event_tries     dta 0
         sta event_mode
         lda #1
         sta event_type
+        lda #FX_RADIO
+        sta fx_request
         jmp draw_event_panel
 
 ?code   jsr event_random
@@ -4085,6 +4039,8 @@ event_tries     dta 0
         sta event_window
         lda #2
         sta event_type
+        lda #FX_RADIO
+        sta fx_request
         jmp draw_event_panel
 .endp
 
@@ -4192,6 +4148,8 @@ digit_scan_codes
         cmp event_scan
         bne ?wrong
         inc event_entered
+        lda #FX_DIGIT
+        sta fx_request
         lda event_entered
         cmp #4
         beq ?complete
@@ -4259,6 +4217,8 @@ digit_scan_codes
         jsr add_event_resource
         lda #3
         sta event_type
+        lda #FX_SOLVED
+        sta fx_request
         lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
@@ -4287,6 +4247,8 @@ digit_scan_codes
 ?prevented
         lda #3
         sta event_type
+        lda #FX_SOLVED
+        sta fx_request
         lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
@@ -4316,6 +4278,8 @@ digit_scan_codes
         sta radioactive
 ?missed lda #5
         sta event_type
+        lda #FX_DENIED
+        sta fx_request
         lda #150                ; three seconds at 50 Hz
         sta event_result_frames
         jmp redraw_after_event
@@ -5018,6 +4982,8 @@ s_charge dta c'DRIVE CHARGE',0
         bcc ?done
 ?start  lda #30
         sta jump_sec
+        lda #FX_JUMP
+        sta fx_request
         lda #50
         sta jump_frac
         jmp draw_jump
@@ -5060,6 +5026,8 @@ s_charge dta c'DRIVE CHARGE',0
 ?update jmp draw_jump
 ?win    lda #1
         sta game_mode
+        lda #FX_WIN
+        sta fx_request
         jsr clear_end_overlays
         jmp draw_end
 ?done   rts
@@ -5130,11 +5098,15 @@ s_source_free dta c'+10 POWER FREE',0
         cpx confirm_idx
         beq ?act
 ?prompt stx confirm_idx
+        lda #FX_DENIED
+        sta fx_request
         lda #<s_confirm
         ldx #>s_confirm
         jmp show_warning
 ?act    lda #0
         sta message_timer
+        lda #FX_REPAIR
+        sta fx_request
         jmp perform_action
 .endp
 

@@ -560,7 +560,66 @@ if (process.argv.includes("--raw")) {
   process.exit(0);
 }
 if (packed.length > 0x5000) throw Error("Panel exceeds loader space: " + packed.length);
-const assets = { "console.lz": packed, "console.fnt": font, "console.pal": Buffer.from(palette) };
+// The title strip uses the same instrument glass as the cockpit.
+// The console sheet is already packed. Reuse its drawing buffer for the strip.
+sheet.fill(64, 0, 320 * 48);
+for (let y = 2; y < 46; y++) box(5, y, 310, 1, y % 2 ? 72 : 74);
+path(
+  [
+    [5, 12],
+    [5, 4],
+    [8, 1],
+    [142, 1],
+    [146, 5],
+    [311, 5],
+    [314, 8],
+    [314, 42],
+    [311, 45],
+    [8, 45],
+    [5, 42],
+    [5, 12]
+  ],
+  124
+);
+line(6, 16, 313, 16, 101);
+label(12, 6, "ORPHEUS", 147, 7);
+label(64, 6, "//", 113);
+label(80, 6, "FLIGHT DECK", 128);
+hatch(153, 9, 7, 111);
+label(245, 8, "SYS READY", 143);
+box(304, 9, 4, 4, 148);
+for (const [x, key, name] of [
+  [11, "D", "DIFFICULTY"],
+  [114, "M", "AUDIO"]
+]) {
+  rect(x, 21, 17, 18, 125);
+  box(x + 1, 22, 15, 16, 93);
+  label(x + 6, 27, key, 155);
+  label(x + 23, 20, name, 121);
+}
+line(108, 20, 108, 41, 98);
+for (let y = 20; y < 42; y++) box(207, y, 101, 1, y % 2 ? 140 : 143);
+bracket(205, 18, 105, 26, 151);
+box(211, 24, 36, 14, 76);
+label(214, 28, "SPACE", 151);
+label(253, 28, "START", 69, 7);
+for (let i = 0; i < 2; i++)
+  path(
+    [
+      [292 + i * 5, 27],
+      [296 + i * 5, 31],
+      [292 + i * 5, 35]
+    ],
+    78
+  );
+const menu = sheet.subarray(0, 320 * 48);
+
+const assets = {
+  "menu.raw": menu,
+  "console.lz": packed,
+  "console.fnt": font,
+  "console.pal": Buffer.from(palette)
+};
 for (const [name, data] of Object.entries(assets)) {
   const url = new URL("../" + name, import.meta.url);
   if (process.argv.includes("--check")) {

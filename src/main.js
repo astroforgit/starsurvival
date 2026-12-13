@@ -24,12 +24,12 @@ let s, log, replay, time, remainder, finished, previous, mutedTimer, lastSave;
 const roster = $("roster");
 const paused = () => !$("menu").hidden || roster.open;
 $("art").src = title;
-$("sound").checked = prefs.sound;
 
 function settings() {
-  prefs.sound = $("sound").checked;
+  $("sound").textContent =
+    "M / Audio   " + (!prefs.sound ? "Silent" : prefs.music === false ? "FX only" : "Music + FX");
   store("prefs", prefs);
-  $("difficulty").textContent = "D / " + DIFFICULTIES[prefs.difficultyIndex].name;
+  $("difficulty").textContent = "D / Difficulty   " + DIFFICULTIES[prefs.difficultyIndex].name;
   $("scenario").textContent = "Mission / " + scenarios[prefs.scenario];
   $("conditions").textContent = [
     "Standard departure",
@@ -37,7 +37,13 @@ function settings() {
     "Start with 1 Power and 6 Processing"
   ][prefs.scenario];
 }
-$("sound").onchange = settings;
+$("sound").onclick = () => {
+  if (!prefs.sound) prefs.sound = prefs.music = true;
+  else if (prefs.music !== false) prefs.music = false;
+  else prefs.sound = false;
+  settings();
+  if ($("menu").hidden && !paused() && !finished) sound(prefs.sound, prefs.music);
+};
 $("difficulty").onclick = () => {
   prefs.difficultyIndex = (prefs.difficultyIndex + 1) % 3;
   settings();
@@ -65,7 +71,13 @@ function menu() {
   settings();
 }
 function snapshot() {
-  return { clicks: [...s.clicks], event: s.eventType, jump: s.jump };
+  return {
+    clicks: [...s.clicks],
+    event: s.eventType,
+    entered: s.eventEntered?.length ?? 0,
+    until: s.until,
+    jump: s.jump
+  };
 }
 function launch(state, record, player = null) {
   clearTimeout(mutedTimer);
@@ -77,7 +89,7 @@ function launch(state, record, player = null) {
   $("menu").hidden = true;
   $("toolbar").hidden = false;
   $("screen").focus();
-  sound(prefs.sound);
+  sound(prefs.sound, prefs.music);
   time = performance.now();
   remainder = 0;
   refresh();
@@ -107,7 +119,7 @@ $("team").onclick = () => send("crew");
 $("back").onclick = () => roster.close();
 roster.onclose = () => {
   $("screen").focus();
-  if (!paused() && !s.gameMode) sound(prefs.sound);
+  if (!paused() && !s.gameMode) sound(prefs.sound, prefs.music);
 };
 crew.forEach(([name, description], i) => {
   const button = document.createElement("button");
@@ -123,6 +135,7 @@ crew.forEach(([name, description], i) => {
 });
 
 function send(cmd, tap) {
+  if (cmd === "audio") return $("sound").click();
   if (!$("menu").hidden) {
     if (cmd === "fire") saved ? $("resume").click() : start();
     if (cmd === "speed") $("difficulty").click();

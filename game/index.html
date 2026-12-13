@@ -20,18 +20,20 @@
         <div class="scanlines" aria-hidden="true"></div>
       </div>
       <section id="menu">
-        <img id="art" alt="A spacecraft engineer at a glowing control panel" />
+        <div class="portrait">
+          <img id="art" alt="Cosmic Abyss. The pilot looks back from the controls." />
+          <div class="telemetry" aria-hidden="true"><span>ORPHEUS &nbsp; // &nbsp; NAV-LINK</span><span>SYS READY ▪</span></div>
+        </div>
         <div class="options">
-          <small>ORPHEUS &nbsp; / &nbsp; FLIGHT DECK</small>
-          <h2>Cosmic Abyss</h2>
+          <h2>Flight deck</h2>
           <button id="resume">Continue</button>
-          <button id="new">New game</button>
+          <button id="new">Start mission &nbsp; »</button>
           <button id="difficulty"></button>
           <button id="scenario"></button>
           <small id="conditions"></small>
+          <button id="sound"></button>
           <details>
             <summary>Settings</summary>
-            <label><input id="sound" type="checkbox" /> Console sound</label>
             <label
               >Seed <input type="number" id="seed" placeholder="Random" min="0" max="4294967295"
             /></label>

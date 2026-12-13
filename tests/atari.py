@@ -26,7 +26,7 @@ while data:
     assert end < 0x9000 or start >= 0xa000, "VBXE window overlap"
     # Large $1000 stages are consumed by INIT before low RAM is loaded.
     if start == 0x1000 and end >= 0x2000:
-        assert end == 0x8cff and data[32004:32008] == struct.pack("<HH", 0x2e2, 0x2e3)
+        assert end in (0x8cff, 0x4bff) and data[end-start+5:end-start+9] == struct.pack("<HH", 0x2e2, 0x2e3)
     mem[start:end+1] = data[4:end-start+5]
     data = data[end-start+5:]
 
@@ -126,3 +126,33 @@ mem[addr["SELECTED"]] = 5
 call("RUN_AUTO_ACTIONS")
 assert mem[addr["GAME_MODE"]] == 2 and mem[addr["SELECTED"]] == 5
 assert mem[addr["CLICKS"]+1] == 0
+
+# Exercise the real deferred VBI player independently of the gameplay clock.
+call("GAME_INIT")
+def audio_registers():
+    call("AUDIO_TICK")
+    return bytes(mem[0xd200:0xd208])
+
+track = [audio_registers() for _ in range(512 * 8)]
+assert all(any(row[i] & 15 for row in track) for i in (1, 3, 5, 7))
+wrapped = audio_registers()
+# A muted voice can retain its previous frequency divider.
+assert wrapped[1::2] == track[0][1::2]
+assert all(wrapped[i] == track[0][i] for i in range(0, 8, 2) if wrapped[i+1] & 15)
+call("AUDIO_TOGGLE")
+assert mem[addr["AUDIO_MODE"]] == 1
+effects = []
+for number in range(1, 9):
+    mem[addr["FX_REQUEST"]] = number
+    frames = [audio_registers() for _ in range(75)]
+    assert all(not any(row[1:6:2]) for row in frames)
+    assert any(row[7] & 15 for row in frames)
+    assert not frames[-1][7]
+    effects.append(frames)
+assert len({bytes(row[6] for row in frames) for frames in effects}) == 8
+call("AUDIO_TOGGLE")
+mem[addr["FX_REQUEST"]] = 8
+assert not any(audio_registers()[1::2])
+call("AUDIO_TOGGLE")
+assert mem[addr["AUDIO_MODE"]] == 0
+print("POKEY loop, eight effects and mute modes passed")
